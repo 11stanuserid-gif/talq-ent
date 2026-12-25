@@ -1,0 +1,408 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Security Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isOptionalInt(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is int && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function hasValidTimestampsOnCreate(data) {
+      return data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function hasValidTimestampsOnUpdate(data) {
+      return data.createdAt == existing().createdAt &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // --- Entity Validation Helpers ---
+    function isValidUserProfile(data) {
+      return data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.handle is string && data.handle.size() >= 1 && data.handle.size() <= 60 &&
+             isOptionalString(data, 'bio', 300) &&
+             isOptionalString(data, 'statusText', 120) &&
+             isOptionalString(data, 'avatarInitials', 4) &&
+             isOptionalString(data, 'frameStyle', 40) &&
+             isOptionalString(data, 'phone', 40) &&
+             isOptionalString(data, 'recoveryEmail', 120) &&
+             isOptionalString(data, 'email', 120) &&
+             isOptionalString(data, 'hashCodeId', 80) &&
+             isOptionalBool(data, 'seeded');
+    }
+
+    function isValidPreferences(data) {
+      return data.themeMode is string && data.themeMode in ['light', 'dark', 'system'] &&
+             data.accentId is string && data.accentId in ['teal', 'terracotta', 'sage', 'slate'] &&
+             data.fontScale is string && data.fontScale in ['small', 'normal', 'large', 'xl'] &&
+             data.wallpaperId is string && data.wallpaperId in ['stone', 'mist', 'sage', 'dusk', 'dots'] &&
+             isOptionalBool(data, 'appLockEnabled') &&
+             isOptionalString(data, 'appLockPinHash', 128) &&
+             isOptionalBool(data, 'biometricEnabled') &&
+             isOptionalBool(data, 'readReceipts') &&
+             isOptionalBool(data, 'typingIndicators') &&
+             (!( 'lastSeenVisibility' in data) || (data.lastSeenVisibility is string && data.lastSeenVisibility in ['everyone', 'contacts', 'nobody'])) &&
+             isOptionalString(data, 'disappearingTimer', 40) &&
+             isOptionalBool(data, 'mediaAutoDownload') &&
+             isOptionalBool(data, 'notificationsEnabled');
+    }
+
+    function isValidConversation(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.kind is string && data.kind in ['direct', 'group', 'channel', 'saved', 'ai'] &&
+             isOptionalString(data, 'subtitle', 160) &&
+             isOptionalString(data, 'lastMessage', 500) &&
+             isOptionalString(data, 'lastTimeLabel', 40) &&
+             isOptionalInt(data, 'unreadCount', 0, 99999) &&
+             isOptionalString(data, 'avatarInitials', 4) &&
+             isOptionalString(data, 'avatarTone', 32) &&
+             isOptionalBool(data, 'online') &&
+             isOptionalBool(data, 'pinned') &&
+             isOptionalBool(data, 'archived') &&
+             isOptionalBool(data, 'hidden') &&
+             isOptionalBool(data, 'muted') &&
+             isOptionalInt(data, 'memberCount', 0, 1000000) &&
+             isOptionalString(data, 'draftText', 1000);
+    }
+
+    function isValidChatMessage(data) {
+      return data.conversationId is string && data.conversationId.size() >= 1 && data.conversationId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 4000 &&
+             data.outgoing is bool &&
+             data.status is string && data.status in ['sent', 'delivered', 'read'] &&
+             data.kind is string && data.kind in ['text', 'voice', 'image', 'video_note', 'file', 'location', 'poll', 'system'] &&
+             isOptionalString(data, 'timeLabel', 40) &&
+             isOptionalString(data, 'durationLabel', 40) &&
+             isOptionalBool(data, 'starred') &&
+             isOptionalString(data, 'reaction', 16) &&
+             isOptionalString(data, 'replyToText', 300);
+    }
+
+    function isValidScheduledMessage(data) {
+      return data.conversationId is string && data.conversationId.size() >= 1 && data.conversationId.size() <= 128 &&
+             data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 100 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+             data.scheduledLabel is string && data.scheduledLabel.size() >= 1 && data.scheduledLabel.size() <= 80 &&
+             data.status is string && data.status in ['pending', 'sent', 'cancelled'];
+    }
+
+    function isValidCallLog(data) {
+      return data.peerName is string && data.peerName.size() >= 1 && data.peerName.size() <= 100 &&
+             data.direction is string && data.direction in ['incoming', 'outgoing', 'missed'] &&
+             data.mediaType is string && data.mediaType in ['voice', 'video'] &&
+             isOptionalString(data, 'avatarInitials', 4) &&
+             isOptionalString(data, 'avatarTone', 32) &&
+             isOptionalString(data, 'timeLabel', 40) &&
+             isOptionalString(data, 'durationLabel', 40);
+    }
+
+    function isValidMeeting(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 80 &&
+             data.scheduleLabel is string && data.scheduleLabel.size() >= 1 && data.scheduleLabel.size() <= 80 &&
+             data.code is string && data.code.size() >= 1 && data.code.size() <= 40 &&
+             data.status is string && data.status in ['upcoming', 'live', 'ended'] &&
+             isOptionalInt(data, 'participantsCount', 0, 10000) &&
+             isOptionalString(data, 'notes', 500);
+    }
+
+    function isValidStatusPost(data) {
+      return data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
+             data.caption is string && data.caption.size() >= 1 && data.caption.size() <= 400 &&
+             isOptionalString(data, 'avatarInitials', 4) &&
+             isOptionalString(data, 'avatarTone', 32) &&
+             isOptionalString(data, 'accentTone', 32) &&
+             isOptionalString(data, 'timeLabel', 40) &&
+             isOptionalBool(data, 'viewed') &&
+             isOptionalBool(data, 'ownPost');
+    }
+
+    function isValidBroadcastList(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.recipientCount is int && data.recipientCount >= 0 && data.recipientCount <= 50000 &&
+             isOptionalString(data, 'lastMessage', 500) &&
+             isOptionalString(data, 'timeLabel', 40);
+    }
+
+    function isValidBlockedUser(data) {
+      return data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             data.handle is string && data.handle.size() >= 1 && data.handle.size() <= 60 &&
+             isOptionalString(data, 'reason', 200) &&
+             isOptionalString(data, 'blockedAtLabel', 40);
+    }
+
+    function isValidLinkedDevice(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 60 &&
+             isOptionalString(data, 'location', 100) &&
+             isOptionalString(data, 'lastActiveLabel', 60) &&
+             isOptionalBool(data, 'currentDevice');
+    }
+
+    function isValidJoinRequest(data) {
+      return data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 100 &&
+             data.applicantName is string && data.applicantName.size() >= 1 && data.applicantName.size() <= 100 &&
+             data.handle is string && data.handle.size() >= 1 && data.handle.size() <= 60 &&
+             data.status is string && data.status in ['pending', 'approved', 'declined'] &&
+             isOptionalString(data, 'note', 300);
+    }
+
+    function isValidAdminLog(data) {
+      return data.actor is string && data.actor.size() >= 1 && data.actor.size() <= 80 &&
+             data.action is string && data.action.size() >= 1 && data.action.size() <= 140 &&
+             data.target is string && data.target.size() >= 1 && data.target.size() <= 100 &&
+             data.severity is string && data.severity in ['info', 'warning', 'security'] &&
+             isOptionalString(data, 'timeLabel', 40);
+    }
+
+    function isValidAiMessage(data) {
+      return data.role is string && data.role in ['user', 'model'] &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 8000 &&
+             isOptionalString(data, 'timeLabel', 40);
+    }
+
+    // --- User-Scoped Match Blocks (Strict Multi-Tenant Isolation) ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       hasValidTimestampsOnCreate(incoming()) &&
+                       incoming().keys().hasAll(['displayName', 'handle', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['displayName', 'handle', 'bio', 'statusText', 'avatarInitials', 'frameStyle', 'phone', 'recoveryEmail', 'email', 'hashCodeId', 'seeded', 'createdAt', 'updatedAt']);
+      allow update: if isOwner(userId) && isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       hasValidTimestampsOnUpdate(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'bio', 'statusText', 'avatarInitials', 'frameStyle', 'phone', 'recoveryEmail', 'email', 'hashCodeId', 'seeded', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /preferences/{prefId} {
+        allow get: if isOwner(userId) && isValidId(prefId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(prefId) &&
+                         isValidPreferences(incoming()) &&
+                         hasValidTimestampsOnCreate(incoming()) &&
+                         incoming().keys().hasAll(['themeMode', 'accentId', 'fontScale', 'wallpaperId', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['themeMode', 'accentId', 'fontScale', 'wallpaperId', 'appLockEnabled', 'appLockPinHash', 'biometricEnabled', 'readReceipts', 'typingIndicators', 'lastSeenVisibility', 'disappearingTimer', 'mediaAutoDownload', 'notificationsEnabled', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(prefId) &&
+                         isValidPreferences(incoming()) &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['themeMode', 'accentId', 'fontScale', 'wallpaperId', 'appLockEnabled', 'appLockPinHash', 'biometricEnabled', 'readReceipts', 'typingIndicators', 'lastSeenVisibility', 'disappearingTimer', 'mediaAutoDownload', 'notificationsEnabled', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(prefId);
+      }
+
+      match /conversations/{conversationId} {
+        allow get: if isOwner(userId) && isValidId(conversationId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(conversationId) &&
+                         isValidConversation(incoming()) &&
+                         hasValidTimestampsOnCreate(incoming()) &&
+                         incoming().keys().hasAll(['title', 'kind', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['title', 'subtitle', 'lastMessage', 'lastTimeLabel', 'unreadCount', 'avatarInitials', 'avatarTone', 'kind', 'online', 'pinned', 'archived', 'hidden', 'muted', 'memberCount', 'draftText', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(conversationId) &&
+                         isValidConversation(incoming()) &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'lastMessage', 'lastTimeLabel', 'unreadCount', 'avatarInitials', 'avatarTone', 'kind', 'online', 'pinned', 'archived', 'hidden', 'muted', 'memberCount', 'draftText', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(conversationId);
+
+        match /messages/{messageId} {
+          allow get: if isOwner(userId) && isValidId(conversationId) && isValidId(messageId);
+          allow list: if isOwner(userId) && isValidId(conversationId);
+          allow create: if isOwner(userId) && isValidId(conversationId) && isValidId(messageId) &&
+                           isValidChatMessage(incoming()) &&
+                           incoming().conversationId == conversationId &&
+                           hasValidTimestampsOnCreate(incoming()) &&
+                           incoming().keys().hasAll(['conversationId', 'senderName', 'text', 'outgoing', 'status', 'kind', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['conversationId', 'senderName', 'text', 'timeLabel', 'outgoing', 'status', 'kind', 'durationLabel', 'starred', 'reaction', 'replyToText', 'createdAt', 'updatedAt']);
+          allow update: if isOwner(userId) && isValidId(conversationId) && isValidId(messageId) &&
+                           isValidChatMessage(incoming()) &&
+                           incoming().conversationId == existing().conversationId &&
+                           hasValidTimestampsOnUpdate(incoming()) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['text', 'status', 'starred', 'reaction', 'updatedAt']);
+          allow delete: if isOwner(userId) && isValidId(conversationId) && isValidId(messageId);
+        }
+      }
+
+      match /scheduled_messages/{scheduledId} {
+        allow get: if isOwner(userId) && isValidId(scheduledId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(scheduledId) &&
+                         isValidScheduledMessage(incoming()) &&
+                         hasValidTimestampsOnCreate(incoming()) &&
+                         incoming().keys().hasAll(['conversationId', 'recipientName', 'text', 'scheduledLabel', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['conversationId', 'recipientName', 'text', 'scheduledLabel', 'status', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(scheduledId) &&
+                         isValidScheduledMessage(incoming()) &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['text', 'scheduledLabel', 'status', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(scheduledId);
+      }
+
+      match /call_logs/{callId} {
+        allow get: if isOwner(userId) && isValidId(callId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(callId) &&
+                         isValidCallLog(incoming()) &&
+                         hasValidTimestampsOnCreate(incoming()) &&
+                         incoming().keys().hasAll(['peerName', 'direction', 'mediaType', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['peerName', 'avatarInitials', 'avatarTone', 'direction', 'mediaType', 'timeLabel', 'durationLabel', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(callId) &&
+                         isValidCallLog(incoming()) &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['durationLabel', 'direction', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(callId);
+      }
+
+      match /meetings/{meetingId} {
+        allow get: if isOwner(userId) && isValidId(meetingId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(meetingId) &&
+                         isValidMeeting(incoming()) &&
+                         hasValidTimestampsOnCreate(incoming()) &&
+                         incoming().keys().hasAll(['title', 'hostName', 'scheduleLabel', 'code', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['title', 'hostName', 'scheduleLabel', 'code', 'participantsCount', 'status', 'notes', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(meetingId) &&
+                         isValidMeeting(incoming()) &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'scheduleLabel', 'participantsCount', 'status', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(meetingId);
+      }
+
+      match /statuses/{statusId} {
+        allow get: if isOwner(userId) && isValidId(statusId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(statusId) &&
+                         isValidStatusPost(incoming()) &&
+                         hasValidTimestampsOnCreate(incoming()) &&
+                         incoming().keys().hasAll(['authorName', 'caption', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['authorName', 'avatarInitials', 'avatarTone', 'caption', 'accentTone', 'timeLabel', 'viewed', 'ownPost', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(statusId) &&
+                         isValidStatusPost(incoming()) &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'viewed', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(statusId);
+      }
+
+      match /broadcasts/{broadcastId} {
+        allow get: if isOwner(userId) && isValidId(broadcastId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(broadcastId) &&
+                         isValidBroadcastList(incoming()) &&
+                         hasValidTimestampsOnCreate(incoming()) &&
+                         incoming().keys().hasAll(['name', 'recipientCount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'recipientCount', 'lastMessage', 'timeLabel', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(broadcastId) &&
+                         isValidBroadcastList(incoming()) &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'recipientCount', 'lastMessage', 'timeLabel', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(broadcastId);
+      }
+
+      match /blocked/{blockedId} {
+        allow get: if isOwner(userId) && isValidId(blockedId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(blockedId) &&
+                         isValidBlockedUser(incoming()) &&
+                         hasValidTimestampsOnCreate(incoming()) &&
+                         incoming().keys().hasAll(['displayName', 'handle', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['displayName', 'handle', 'reason', 'blockedAtLabel', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(blockedId) &&
+                         isValidBlockedUser(incoming()) &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['reason', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(blockedId);
+      }
+
+      match /devices/{deviceId} {
+        allow get: if isOwner(userId) && isValidId(deviceId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(deviceId) &&
+                         isValidLinkedDevice(incoming()) &&
+                         hasValidTimestampsOnCreate(incoming()) &&
+                         incoming().keys().hasAll(['name', 'platform', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'platform', 'location', 'lastActiveLabel', 'currentDevice', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(deviceId) &&
+                         isValidLinkedDevice(incoming()) &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'location', 'lastActiveLabel', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(deviceId);
+      }
+
+      match /join_requests/{requestId} {
+        allow get: if isOwner(userId) && isValidId(requestId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(requestId) &&
+                         isValidJoinRequest(incoming()) &&
+                         hasValidTimestampsOnCreate(incoming()) &&
+                         incoming().keys().hasAll(['channelName', 'applicantName', 'handle', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['channelName', 'applicantName', 'handle', 'note', 'status', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(requestId) &&
+                         isValidJoinRequest(incoming()) &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(requestId);
+      }
+
+      match /admin_logs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(logId) &&
+                         isValidAdminLog(incoming()) &&
+                         hasValidTimestampsOnCreate(incoming()) &&
+                         incoming().keys().hasAll(['actor', 'action', 'target', 'severity', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['actor', 'action', 'target', 'timeLabel', 'severity', 'createdAt', 'updatedAt']);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+
+      match /ai_messages/{msgId} {
+        allow get: if isOwner(userId) && isValidId(msgId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(msgId) &&
+                         isValidAiMessage(incoming()) &&
+                         hasValidTimestampsOnCreate(incoming()) &&
+                         incoming().keys().hasAll(['role', 'text', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['role', 'text', 'timeLabel', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(msgId) &&
+                         isValidAiMessage(incoming()) &&
+                         hasValidTimestampsOnUpdate(incoming()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(msgId);
+      }
+    }
+  }
+}

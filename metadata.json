@@ -1,0 +1,6 @@
+{
+  "name": "Talqent",
+  "description": "Calm Liquid-Glass messaging app with encrypted-style chats, voice and video rooms, statuses, privacy controls, and Talqent AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

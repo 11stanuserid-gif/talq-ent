@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Talqent — Chats (Glass)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Source+Code+Pro:wght@500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .glass-canvas {
+      background-color: #EBE6DF;
+      background-image:
+        radial-gradient(circle at 88% 8%, rgba(15, 118, 110, 0.16) 0%, transparent 45%),
+        radial-gradient(circle at 12% 48%, rgba(128, 213, 203, 0.22) 0%, transparent 48%),
+        radial-gradient(circle at 85% 86%, rgba(156, 87, 58, 0.12) 0%, transparent 45%);
+    }
+    .glass-panel {
+      background: rgba(255, 255, 255, 0.58);
+      backdrop-filter: blur(22px);
+      -webkit-backdrop-filter: blur(22px);
+      border: 1px solid rgba(255, 255, 255, 0.8);
+      box-shadow: 0 8px 30px rgba(29, 27, 24, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    }
+    .glass-pill {
+      background: rgba(255, 255, 255, 0.62);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.85);
+      box-shadow: 0 4px 16px rgba(15, 118, 110, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    }
+    .glass-dock {
+      background: rgba(255, 255, 255, 0.72);
+      backdrop-filter: blur(28px);
+      -webkit-backdrop-filter: blur(28px);
+      border: 1px solid rgba(255, 255, 255, 0.9);
+      box-shadow: 0 14px 36px rgba(15, 118, 110, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    }
+  </style>
+</head>
+<body class="bg-light-background text-light-on-surface font-body antialiased">
+
+  <div class="glass-canvas min-h-screen w-full max-w-[390px] mx-auto flex flex-col relative">
+
+    <!-- Sticky Glass Header + Search + Filters -->
+    <header class="sticky top-0 z-20 bg-white/40 backdrop-blur-xl border-b border-white/60 pt-4 pb-3 px-page-margin flex flex-col gap-3">
+      <div class="flex items-center justify-between gap-2">
+        <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface">Talqent</h1>
+        <div class="flex items-center gap-0.5">
+          <button
+            id="header-search-btn"
+            type="button"
+            aria-label="Focus search"
+            class="inline-flex items-center justify-center w-11 h-11 rounded-full bg-transparent text-light-on-surface transition-colors duration-state-change hover:bg-white/50 active:scale-95"
+          >
+            <span class="material-symbols-outlined text-[22px]" aria-hidden="true">search</span>
+          </button>
+          <button
+            type="button"
+            aria-label="More options"
+            class="inline-flex items-center justify-center w-11 h-11 rounded-full bg-transparent text-light-on-surface transition-colors duration-state-change hover:bg-white/50 active:scale-95"
+          >
+            <span class="material-symbols-outlined text-[22px]" aria-hidden="true">more_vert</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Frosted Search Bar -->
+      <div class="glass-pill flex items-center gap-2.5 min-h-[44px] px-4 rounded-full focus-within:ring-2 focus-within:ring-brand-teal/35">
+        <span aria-hidden="true" class="material-symbols-outlined text-[20px] text-light-on-surface-variant shrink-0">search</span>
+        <input
+          id="chat-search"
+          type="search"
+          placeholder="Search chats"
+          aria-label="Search chats"
+          class="flex-1 min-w-0 border-0 bg-transparent p-0 font-body text-body-md text-light-on-surface placeholder:text-light-on-surface-variant focus:ring-0 focus:outline-none"
+        >
+      </div>
+
+      <!-- Filter Chips -->
+      <div class="flex items-center gap-2 overflow-x-auto pb-0.5" role="tablist" aria-label="Filter conversations">
+        <button
+          data-filter="all"
+          data-component-id="chip-action"
+          data-component-type="chip"
+          data-component-variant="action"
+          type="button"
+          aria-pressed="true"
+          class="filter-chip shrink-0 inline-flex items-center justify-center h-8 px-4 rounded-full bg-light-on-surface text-light-surface-container-lowest shadow-sm font-label text-label-lg transition-colors duration-state-change"
+        >
+          <span data-design-text-token="label-lg">All</span>
+        </button>
+        <button
+          data-filter="groups"
+          data-component-id="chip-action"
+          data-component-type="chip"
+          data-component-variant="action"
+          type="button"
+          aria-pressed="false"
+          class="filter-chip glass-pill shrink-0 inline-flex items-center justify-center h-8 px-3.5 rounded-full text-light-on-surface font-label text-label-md transition-colors duration-state-change hover:bg-white/80"
+        >
+          <span data-design-text-token="label-md">Groups</span>
+        </button>
+        <button
+          data-filter="channels"
+          data-component-id="chip-action"
+          data-component-type="chip"
+          data-component-variant="action"
+          type="button"
+          aria-pressed="false"
+          class="filter-chip glass-pill shrink-0 inline-flex items-center justify-center h-8 px-3.5 rounded-full text-light-on-surface font-label text-label-md transition-colors duration-state-change hover:bg-white/80"
+        >
+          <span data-design-text-token="label-md">Channels</span>
+        </button>
+        <button
+          data-filter="unread"
+          data-component-id="chip-action"
+          data-component-type="chip"
+          data-component-variant="action"
+          type="button"
+          aria-pressed="false"
+          class="filter-chip glass-pill shrink-0 inline-flex items-center justify-center h-8 px-3.5 rounded-full text-light-on-surface font-label text-label-md transition-colors duration-state-change hover:bg-white/80"
+        >
+          <span data-design-text-token="label-md">Unread</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Frosted Glass Conversation Card -->
+    <main id="chat-list" class="glass-panel flex-1 mx-3 mt-3 mb-2 rounded-t-3xl rounded-b-3xl px-2 pt-1.5 pb-28 flex flex-col divide-y divide-white/55">
+
+      <!-- 1. mujhe (Online) -->
+      <a
+        href="../chat-glass/TalqentChatGlass.html"
+        data-name="mujhe"
+        data-unread="false"
+        data-group="false"
+        data-channel="false"
+        class="chat-row flex items-center gap-3.5 px-3 py-3 rounded-2xl transition-colors duration-state-change hover:bg-white/50"
+      >
+        <div
+          data-component-id="avatar-image"
+          data-component-type="avatar"
+          data-component-variant="image"
+          role="img"
+          aria-label="mujhe avatar"
+          class="relative w-12 h-12 rounded-full bg-avatar-tint text-avatar-ink ring-1 ring-white/80 shadow-sm flex items-center justify-center shrink-0"
+        >
+          <span data-design-text-token="title-md" class="font-title text-title-md">M</span>
+          <span class="absolute bottom-0 right-0 w-3.5 h-3.5 rounded-full bg-online-green border-2 border-white" aria-hidden="true"></span>
+        </div>
+        <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+          <div class="flex items-baseline justify-between gap-2">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">mujhe</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant tabular-nums shrink-0">11:05</span>
+          </div>
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant truncate">Hi there! How can I help you today?</span>
+        </div>
+      </a>
+
+      <!-- 2. Saved Messages -->
+      <a
+        href="../chat-glass/TalqentChatGlass.html"
+        data-name="Saved Messages"
+        data-unread="false"
+        data-group="false"
+        data-channel="false"
+        class="chat-row flex items-center gap-3.5 px-3 py-3 rounded-2xl transition-colors duration-state-change hover:bg-white/50"
+      >
+        <div
+          data-component-id="avatar-image"
+          data-component-type="avatar"
+          data-component-variant="image"
+          role="img"
+          aria-label="Saved Messages avatar"
+          class="w-12 h-12 rounded-full bg-light-secondary-container text-light-on-secondary-container ring-1 ring-white/80 shadow-sm flex items-center justify-center shrink-0"
+        >
+          <span data-design-text-token="title-md" class="font-title text-title-md">S</span>
+        </div>
+        <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+          <div class="flex items-baseline justify-between gap-2">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">Saved Messages</span>
+          </div>
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant truncate">No messages yet</span>
+        </div>
+      </a>
+
+      <!-- 3. muse -->
+      <a
+        href="../chat-glass/TalqentChatGlass.html"
+        data-name="muse"
+        data-unread="false"
+        data-group="false"
+        data-channel="false"
+        class="chat-row flex items-center gap-3.5 px-3 py-3 rounded-2xl transition-colors duration-state-change hover:bg-white/50"
+      >
+        <div
+          data-component-id="avatar-image"
+          data-component-type="avatar"
+          data-component-variant="image"
+          role="img"
+          aria-label="muse avatar"
+          class="w-12 h-12 rounded-full bg-light-tertiary-container/20 text-light-tertiary ring-1 ring-white/80 shadow-sm flex items-center justify-center shrink-0"
+        >
+          <span data-design-text-token="title-md" class="font-title text-title-md">M</span>
+        </div>
+        <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+          <div class="flex items-baseline justify-between gap-2">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">muse</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant tabular-nums shrink-0">10:42</span>
+          </div>
+          <span class="flex items-center gap-1 min-w-0 text-light-on-surface-variant">
+            <span class="material-symbols-outlined text-[15px] text-brand-teal shrink-0" aria-hidden="true">done</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm truncate">hi</span>
+          </span>
+        </div>
+      </a>
+
+      <!-- 4. Gdg (Group) -->
+      <a
+        href="../chat-glass/TalqentChatGlass.html"
+        data-name="Gdg"
+        data-unread="false"
+        data-group="true"
+        data-channel="false"
+        class="chat-row flex items-center gap-3.5 px-3 py-3 rounded-2xl transition-colors duration-state-change hover:bg-white/50"
+      >
+        <div
+          data-component-id="avatar-image"
+          data-component-type="avatar"
+          data-component-variant="image"
+          role="img"
+          aria-label="Gdg avatar"
+          class="w-12 h-12 rounded-full bg-avatar-tint text-avatar-ink ring-1 ring-white/80 shadow-sm flex items-center justify-center shrink-0"
+        >
+          <span data-design-text-token="title-md" class="font-title text-title-md">G</span>
+        </div>
+        <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+          <div class="flex items-baseline justify-between gap-2">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">Gdg</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant tabular-nums shrink-0">9:54</span>
+          </div>
+          <span class="flex items-center gap-1 min-w-0 text-light-on-surface-variant">
+            <span class="material-symbols-outlined text-[15px] text-brand-teal shrink-0" aria-hidden="true">done</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm truncate">hi</span>
+          </span>
+        </div>
+      </a>
+
+      <!-- 5. babu -->
+      <a
+        href="../chat-glass/TalqentChatGlass.html"
+        data-name="babu"
+        data-unread="false"
+        data-group="false"
+        data-channel="false"
+        class="chat-row flex items-center gap-3.5 px-3 py-3 rounded-2xl transition-colors duration-state-change hover:bg-white/50"
+      >
+        <div
+          data-component-id="avatar-image"
+          data-component-type="avatar"
+          data-component-variant="image"
+          role="img"
+          aria-label="babu avatar"
+          class="w-12 h-12 rounded-full bg-light-error-container text-light-on-error-container ring-1 ring-white/80 shadow-sm flex items-center justify-center shrink-0"
+        >
+          <span data-design-text-token="title-md" class="font-title text-title-md">B</span>
+        </div>
+        <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+          <div class="flex items-baseline justify-between gap-2">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">babu</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant tabular-nums shrink-0">Yesterday</span>
+          </div>
+          <span class="flex items-center gap-1 min-w-0 text-light-on-surface-variant">
+            <span class="material-symbols-outlined text-[15px] text-brand-teal shrink-0" aria-hidden="true">done</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm truncate">hi</span>
+          </span>
+        </div>
+      </a>
+
+      <!-- 6. free (Channel) -->
+      <a
+        href="../chat-glass/TalqentChatGlass.html"
+        data-name="free"
+        data-unread="false"
+        data-group="false"
+        data-channel="true"
+        class="chat-row flex items-center gap-3.5 px-3 py-3 rounded-2xl transition-colors duration-state-change hover:bg-white/50"
+      >
+        <div
+          data-component-id="avatar-image"
+          data-component-type="avatar"
+          data-component-variant="image"
+          role="img"
+          aria-label="free avatar"
+          class="w-12 h-12 rounded-full bg-light-secondary-container text-light-on-secondary-container ring-1 ring-white/80 shadow-sm flex items-center justify-center shrink-0"
+        >
+          <span data-design-text-token="title-md" class="font-title text-title-md">F</span>
+        </div>
+        <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+          <div class="flex items-baseline justify-between gap-2">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">free</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant tabular-nums shrink-0">Yesterday</span>
+          </div>
+          <span class="flex items-center gap-1 min-w-0 text-light-on-surface-variant">
+            <span class="material-symbols-outlined text-[15px] text-brand-teal shrink-0" aria-hidden="true">done</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm truncate">hi</span>
+          </span>
+        </div>
+      </a>
+
+      <!-- 7. Aarav Mehta (Unread) -->
+      <a
+        href="../chat-glass/TalqentChatGlass.html"
+        data-name="Aarav Mehta"
+        data-unread="true"
+        data-group="false"
+        data-channel="false"
+        class="chat-row flex items-center gap-3.5 px-3 py-3 rounded-2xl transition-colors duration-state-change hover:bg-white/50"
+      >
+        <div
+          data-component-id="avatar-image"
+          data-component-type="avatar"
+          data-component-variant="image"
+          role="img"
+          aria-label="Aarav Mehta avatar"
+          class="w-12 h-12 rounded-full bg-avatar-tint text-avatar-ink ring-1 ring-white/80 shadow-sm flex items-center justify-center shrink-0"
+        >
+          <span data-design-text-token="title-md" class="font-title text-title-md">AM</span>
+        </div>
+        <div class="flex-1 min-w-0 flex flex-col gap-0.5">
+          <div class="flex items-baseline justify-between gap-2">
+            <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface truncate">Aarav Mehta</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-brand-teal tabular-nums shrink-0">9:41</span>
+          </div>
+          <div class="flex items-center justify-between gap-2">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant truncate">Sent a photo</span>
+            <span data-design-text-token="label-sm" class="min-w-5 h-5 px-1.5 rounded-full bg-brand-teal text-on-brand-teal font-label text-label-sm flex items-center justify-center tabular-nums shrink-0">2</span>
+          </div>
+        </div>
+      </a>
+
+      <!-- Empty Search State -->
+      <div id="empty-state" hidden class="py-12 px-4 flex flex-col items-center text-center gap-2">
+        <span class="material-symbols-outlined text-[36px] text-light-on-surface-variant" aria-hidden="true">chat_bubble_outline</span>
+        <p data-design-text-token="body-md" class="font-body text-body-md text-light-on-surface-variant">No conversations match your filter</p>
+      </div>
+
+    </main>
+
+    <!-- Floating Liquid-Glass Pill Bottom Navigation -->
+    <nav aria-label="Primary" class="glass-dock fixed bottom-7 left-1/2 -translate-x-1/2 w-[calc(100%-72px)] max-w-[306px] z-30 rounded-full px-2 py-1.5 flex items-center justify-between">
+      <a
+        href="TalqentChatsGlass.html"
+        aria-current="page"
+        aria-label="Chats"
+        class="h-11 px-5 rounded-full bg-brand-teal text-on-brand-teal shadow-md flex items-center justify-center transition-colors duration-state-change"
+      >
+        <span class="material-symbols-outlined text-[22px]" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">chat_bubble</span>
+      </a>
+      <a
+        href="../calls-glass/TalqentCallsGlass.html"
+        aria-label="Calls"
+        class="w-12 h-11 rounded-full flex items-center justify-center text-light-on-surface hover:bg-white/60 transition-colors duration-state-change"
+      >
+        <span class="material-symbols-outlined text-[22px]" aria-hidden="true">call</span>
+      </a>
+      <a
+        href="../video-glass/TalqentVideoGlass.html"
+        aria-label="Video calls"
+        class="w-12 h-11 rounded-full flex items-center justify-center text-light-on-surface hover:bg-white/60 transition-colors duration-state-change"
+      >
+        <span class="material-symbols-outlined text-[22px]" aria-hidden="true">videocam</span>
+      </a>
+      <a
+        href="../profile-glass/TalqentProfileGlass.html"
+        aria-label="Profile"
+        class="w-12 h-11 rounded-full flex items-center justify-center text-light-on-surface hover:bg-white/60 transition-colors duration-state-change"
+      >
+        <span class="material-symbols-outlined text-[22px]" aria-hidden="true">person</span>
+      </a>
+    </nav>
+
+  </div>
+
+  <script>
+    (function () {
+      const searchInput = document.getElementById('chat-search');
+      const headerSearchBtn = document.getElementById('header-search-btn');
+      const filterChips = document.querySelectorAll('.filter-chip');
+      const chatRows = document.querySelectorAll('.chat-row');
+      const emptyState = document.getElementById('empty-state');
+      let currentFilter = 'all';
+
+      headerSearchBtn.addEventListener('click', () => {
+        searchInput.focus();
+      });
+
+      function applyFilters() {
+        const query = (searchInput.value || '').trim().toLowerCase();
+        let visibleCount = 0;
+
+        chatRows.forEach((row) => {
+          const name = (row.getAttribute('data-name') || '').toLowerCase();
+          const isUnread = row.getAttribute('data-unread') === 'true';
+          const isGroup = row.getAttribute('data-group') === 'true';
+          const isChannel = row.getAttribute('data-channel') === 'true';
+
+          const matchesSearch = !query || name.includes(query);
+          const matchesFilter =
+            currentFilter === 'all' ||
+            (currentFilter === 'unread' && isUnread) ||
+            (currentFilter === 'groups' && isGroup) ||
+            (currentFilter === 'channels' && isChannel);
+
+          const show = matchesSearch && matchesFilter;
+          row.hidden = !show;
+          if (show) visibleCount++;
+        });
+
+        emptyState.hidden = visibleCount > 0;
+      }
+
+      searchInput.addEventListener('input', applyFilters);
+
+      filterChips.forEach((chip) => {
+        chip.addEventListener('click', () => {
+          currentFilter = chip.getAttribute('data-filter');
+          filterChips.forEach((c) => {
+            const active = c === chip;
+            c.setAttribute('aria-pressed', active ? 'true' : 'false');
+            c.className = active
+              ? 'filter-chip shrink-0 inline-flex items-center justify-center h-8 px-4 rounded-full bg-light-on-surface text-light-surface-container-lowest shadow-sm font-label text-label-lg transition-colors duration-state-change'
+              : 'filter-chip glass-pill shrink-0 inline-flex items-center justify-center h-8 px-3.5 rounded-full text-light-on-surface font-label text-label-md transition-colors duration-state-change hover:bg-white/80';
+          });
+          applyFilters();
+        });
+      });
+    })();
+  </script>
+
+</body>
+</html>

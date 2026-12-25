@@ -1,0 +1,305 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and recovery metadata",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string" },
+        "handle": { "type": "string" },
+        "bio": { "type": "string" },
+        "statusText": { "type": "string" },
+        "avatarInitials": { "type": "string" },
+        "frameStyle": { "type": "string" },
+        "phone": { "type": "string" },
+        "recoveryEmail": { "type": "string" },
+        "email": { "type": "string" },
+        "hashCodeId": { "type": "string" },
+        "seeded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["displayName", "handle", "createdAt", "updatedAt"]
+    },
+    "AppPreferences": {
+      "title": "AppPreferences",
+      "description": "User appearance, wallpaper, lock, and privacy preferences",
+      "type": "object",
+      "properties": {
+        "themeMode": { "type": "string", "enum": ["light", "dark", "system"] },
+        "accentId": { "type": "string", "enum": ["teal", "terracotta", "sage", "slate"] },
+        "fontScale": { "type": "string", "enum": ["small", "normal", "large", "xl"] },
+        "wallpaperId": { "type": "string", "enum": ["stone", "mist", "sage", "dusk", "dots"] },
+        "appLockEnabled": { "type": "boolean" },
+        "appLockPinHash": { "type": "string" },
+        "biometricEnabled": { "type": "boolean" },
+        "readReceipts": { "type": "boolean" },
+        "typingIndicators": { "type": "boolean" },
+        "lastSeenVisibility": { "type": "string", "enum": ["everyone", "contacts", "nobody"] },
+        "disappearingTimer": { "type": "string" },
+        "mediaAutoDownload": { "type": "boolean" },
+        "notificationsEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["themeMode", "accentId", "fontScale", "wallpaperId", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Direct, group, channel, saved, or AI conversation summary",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "lastMessage": { "type": "string" },
+        "lastTimeLabel": { "type": "string" },
+        "unreadCount": { "type": "integer" },
+        "avatarInitials": { "type": "string" },
+        "avatarTone": { "type": "string" },
+        "kind": { "type": "string", "enum": ["direct", "group", "channel", "saved", "ai"] },
+        "online": { "type": "boolean" },
+        "pinned": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "hidden": { "type": "boolean" },
+        "muted": { "type": "boolean" },
+        "memberCount": { "type": "integer" },
+        "draftText": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["title", "kind", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message inside a conversation",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "timeLabel": { "type": "string" },
+        "outgoing": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["sent", "delivered", "read"] },
+        "kind": { "type": "string", "enum": ["text", "voice", "image", "video_note", "file", "location", "poll", "system"] },
+        "durationLabel": { "type": "string" },
+        "starred": { "type": "boolean" },
+        "reaction": { "type": "string" },
+        "replyToText": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["conversationId", "senderName", "text", "outgoing", "status", "kind", "createdAt", "updatedAt"]
+    },
+    "ScheduledMessage": {
+      "title": "ScheduledMessage",
+      "description": "Message queued for later delivery",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "recipientName": { "type": "string" },
+        "text": { "type": "string" },
+        "scheduledLabel": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "sent", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "recipientName", "text", "scheduledLabel", "status", "createdAt", "updatedAt"]
+    },
+    "CallLog": {
+      "title": "CallLog",
+      "description": "Voice and video call history entry",
+      "type": "object",
+      "properties": {
+        "peerName": { "type": "string" },
+        "avatarInitials": { "type": "string" },
+        "avatarTone": { "type": "string" },
+        "direction": { "type": "string", "enum": ["incoming", "outgoing", "missed"] },
+        "mediaType": { "type": "string", "enum": ["voice", "video"] },
+        "timeLabel": { "type": "string" },
+        "durationLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["peerName", "direction", "mediaType", "createdAt", "updatedAt"]
+    },
+    "Meeting": {
+      "title": "Meeting",
+      "description": "Scheduled or live video room",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "hostName": { "type": "string" },
+        "scheduleLabel": { "type": "string" },
+        "code": { "type": "string" },
+        "participantsCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["upcoming", "live", "ended"] },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "hostName", "scheduleLabel", "code", "status", "createdAt", "updatedAt"]
+    },
+    "StatusPost": {
+      "title": "StatusPost",
+      "description": "Short-lived story/status update",
+      "type": "object",
+      "properties": {
+        "authorName": { "type": "string" },
+        "avatarInitials": { "type": "string" },
+        "avatarTone": { "type": "string" },
+        "caption": { "type": "string" },
+        "accentTone": { "type": "string" },
+        "timeLabel": { "type": "string" },
+        "viewed": { "type": "boolean" },
+        "ownPost": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorName", "caption", "createdAt", "updatedAt"]
+    },
+    "BroadcastList": {
+      "title": "BroadcastList",
+      "description": "One-to-many broadcast list",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "recipientCount": { "type": "integer" },
+        "lastMessage": { "type": "string" },
+        "timeLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "recipientCount", "createdAt", "updatedAt"]
+    },
+    "BlockedUser": {
+      "title": "BlockedUser",
+      "description": "Blocked account record",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string" },
+        "handle": { "type": "string" },
+        "reason": { "type": "string" },
+        "blockedAtLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["displayName", "handle", "createdAt", "updatedAt"]
+    },
+    "LinkedDevice": {
+      "title": "LinkedDevice",
+      "description": "Authorized device session",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "platform": { "type": "string" },
+        "location": { "type": "string" },
+        "lastActiveLabel": { "type": "string" },
+        "currentDevice": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "platform", "createdAt", "updatedAt"]
+    },
+    "JoinRequest": {
+      "title": "JoinRequest",
+      "description": "Channel or group join approval request",
+      "type": "object",
+      "properties": {
+        "channelName": { "type": "string" },
+        "applicantName": { "type": "string" },
+        "handle": { "type": "string" },
+        "note": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["channelName", "applicantName", "handle", "status", "createdAt", "updatedAt"]
+    },
+    "AdminLogEntry": {
+      "title": "AdminLogEntry",
+      "description": "Moderation and security event log entry",
+      "type": "object",
+      "properties": {
+        "actor": { "type": "string" },
+        "action": { "type": "string" },
+        "target": { "type": "string" },
+        "timeLabel": { "type": "string" },
+        "severity": { "type": "string", "enum": ["info", "warning", "security"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actor", "action", "target", "severity", "createdAt", "updatedAt"]
+    },
+    "AiMessage": {
+      "title": "AiMessage",
+      "description": "Talqent AI assistant conversation message",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["user", "model"] },
+        "text": { "type": "string" },
+        "timeLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["role", "text", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Authenticated user profile document"
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "AppPreferences" },
+      "description": "Appearance, privacy, and app lock preferences"
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "Conversation" },
+      "description": "User's conversation list"
+    },
+    "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "ChatMessage" },
+      "description": "Messages belonging to a conversation"
+    },
+    "/users/{userId}/scheduled_messages/{scheduledId}": {
+      "schema": { "$ref": "ScheduledMessage" },
+      "description": "Scheduled outgoing messages"
+    },
+    "/users/{userId}/call_logs/{callId}": {
+      "schema": { "$ref": "CallLog" },
+      "description": "Voice and video call history"
+    },
+    "/users/{userId}/meetings/{meetingId}": {
+      "schema": { "$ref": "Meeting" },
+      "description": "Scheduled and live video meetings"
+    },
+    "/users/{userId}/statuses/{statusId}": {
+      "schema": { "$ref": "StatusPost" },
+      "description": "Status stories feed"
+    },
+    "/users/{userId}/broadcasts/{broadcastId}": {
+      "schema": { "$ref": "BroadcastList" },
+      "description": "Broadcast lists"
+    },
+    "/users/{userId}/blocked/{blockedId}": {
+      "schema": { "$ref": "BlockedUser" },
+      "description": "Blocked users list"
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "LinkedDevice" },
+      "description": "Linked devices"
+    },
+    "/users/{userId}/join_requests/{requestId}": {
+      "schema": { "$ref": "JoinRequest" },
+      "description": "Group/channel join requests"
+    },
+    "/users/{userId}/admin_logs/{logId}": {
+      "schema": { "$ref": "AdminLogEntry" },
+      "description": "Admin moderation log entries"
+    },
+    "/users/{userId}/ai_messages/{msgId}": {
+      "schema": { "$ref": "AiMessage" },
+      "description": "Talqent AI chat thread messages"
+    }
+  }
+}

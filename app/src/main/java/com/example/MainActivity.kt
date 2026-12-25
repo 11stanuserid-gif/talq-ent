@@ -1,0 +1,966 @@
+package com.example
+
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.data.local.LocalTalqentStore
+import com.example.data.model.UiState
+import com.example.data.repository.TalqentAiRepository
+import com.example.ui.components.FloatingGlassDock
+import com.example.ui.components.InAppNotificationBanner
+import com.example.ui.navigation.TalqentRoutes
+import com.example.ui.theme.LocalTalqentGlass
+import com.example.ui.screens.ai.AiAssistantScreen
+import com.example.ui.screens.ai.ToolsScreen
+import com.example.ui.screens.auth.AccountsScreen
+import com.example.ui.screens.auth.AppLockScreen
+import com.example.ui.screens.auth.AuthIntroScreen
+import com.example.ui.screens.auth.HashLoginScreen
+import com.example.ui.screens.auth.HashSignupScreen
+import com.example.ui.screens.auth.LockSetupScreen
+import com.example.ui.screens.auth.SwitchAccountScreen
+import com.example.ui.screens.auth.TalqentSplashScreen
+import com.example.ui.screens.calls.ActiveCallScreen
+import com.example.ui.screens.calls.CallsScreen
+import com.example.ui.screens.calls.DialpadScreen
+import com.example.ui.screens.calls.GroupCallScreen
+import com.example.ui.screens.calls.MeetingsScreen
+import com.example.ui.screens.calls.ScheduleMeetingScreen
+import com.example.ui.screens.calls.VideoScreen
+import com.example.ui.screens.chats.AdminLogScreen
+import com.example.ui.screens.chats.ArchivedChatsScreen
+import com.example.ui.screens.chats.AttachSheetScreen
+import com.example.ui.screens.chats.BroadcastListsScreen
+import com.example.ui.screens.chats.ChannelStatsScreen
+import com.example.ui.screens.chats.ChatScreen
+import com.example.ui.screens.chats.ChatsScreen
+import com.example.ui.screens.chats.ChatsSearchScreen
+import com.example.ui.screens.chats.ConnectNearbyScreen
+import com.example.ui.screens.chats.ContactInfoScreen
+import com.example.ui.screens.chats.DiscoverChannelsScreen
+import com.example.ui.screens.chats.DraftsScreen
+import com.example.ui.screens.chats.HiddenChatsScreen
+import com.example.ui.screens.chats.JoinRequestsScreen
+import com.example.ui.screens.chats.NewGroupScreen
+import com.example.ui.screens.chats.ScheduledMessagesScreen
+import com.example.ui.screens.chats.StarredMessagesScreen
+import com.example.ui.screens.chats.StatusScreen
+import com.example.ui.screens.media.CameraScreen
+import com.example.ui.screens.media.CropRotateScreen
+import com.example.ui.screens.media.MediaGalleryScreen
+import com.example.ui.screens.media.MemoriesScreen
+import com.example.ui.screens.media.PhotoEditorScreen
+import com.example.ui.screens.media.VideoNoteScreen
+import com.example.ui.screens.profile.EditProfileScreen
+import com.example.ui.screens.profile.InviteFriendsScreen
+import com.example.ui.screens.profile.LinkedDevicesScreen
+import com.example.ui.screens.profile.ProfileFrameScreen
+import com.example.ui.screens.profile.ProfileScreen
+import com.example.ui.screens.profile.QrCodeScreen
+import com.example.ui.screens.profile.WrappedStatsScreen
+import com.example.ui.screens.settings.BackupRestoreScreen
+import com.example.ui.screens.settings.BatteryHelpScreen
+import com.example.ui.screens.settings.BlockedUsersScreen
+import com.example.ui.screens.settings.EmailRecoveryScreen
+import com.example.ui.screens.settings.FontSizeScreen
+import com.example.ui.screens.settings.PrivacyPolicyScreen
+import com.example.ui.screens.settings.PrivacyScreen
+import com.example.ui.screens.settings.PrivacySettingsScreen
+import com.example.ui.screens.settings.SettingsScreen
+import com.example.ui.screens.settings.StorageUsageScreen
+import com.example.ui.screens.settings.ThemeColoursScreen
+import com.example.ui.screens.settings.WallpaperScreen
+import com.example.ui.theme.TalqentTheme
+import com.example.ui.viewmodel.TalqentViewModel
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Configure Firebase App Check so Talqent AI stays live (no sign-in needed)
+        configureAppCheck(this, intent)
+        enableEdgeToEdge()
+        setContent {
+            TalqentRoot()
+        }
+    }
+}
+
+@Composable
+private fun TalqentRoot() {
+    val vm: TalqentViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY])
+                TalqentViewModel(
+                    store = LocalTalqentStore(app),
+                    aiRepository = TalqentAiRepository()
+                )
+            }
+        }
+    )
+
+    val activeHashId by vm.activeHashId.collectAsStateWithLifecycle()
+    val savedAccounts by vm.savedAccounts.collectAsStateWithLifecycle()
+    val prefs by vm.preferences.collectAsStateWithLifecycle()
+    var showSplash by remember { mutableStateOf(true) }
+
+    Crossfade(
+        targetState = showSplash,
+        animationSpec = tween(durationMillis = if (prefs.reduceMotion) 120 else 360, easing = FastOutSlowInEasing),
+        label = "splash_transition"
+    ) { splashVisible ->
+        if (splashVisible) {
+            TalqentSplashScreen(
+                reduceMotion = prefs.reduceMotion,
+                onFinished = { showSplash = false }
+            )
+        } else if (activeHashId == null) {
+            var unauthMode by remember { mutableStateOf("intro") }
+            TalqentTheme(themeMode = "light", wallpaperId = "white") {
+                AnimatedContent(
+                    targetState = unauthMode,
+                    transitionSpec = {
+                        val forward = targetState != "intro"
+                        (slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { if (forward) it / 5 else -it / 10 } +
+                            fadeIn(tween(140))) togetherWith
+                            (slideOutHorizontally(tween(150, easing = FastOutSlowInEasing)) { if (forward) -it / 10 else it / 5 } +
+                                fadeOut(tween(110)))
+                    },
+                    label = "auth_flow"
+                ) { mode ->
+                    when (mode) {
+                        "hash_login" -> {
+                            BackHandler { unauthMode = "intro" }
+                            HashLoginScreen(
+                                currentHash = "",
+                                savedAccounts = savedAccounts,
+                                onLoginWithHash = { input -> vm.loginWithHash(input) },
+                                onOpenSignup = { unauthMode = "hash_signup" },
+                                onBack = { unauthMode = "intro" }
+                            )
+                        }
+                        "hash_signup" -> {
+                            BackHandler { unauthMode = "intro" }
+                            HashSignupScreen(
+                                initialHash = remember { vm.generateFreshHash() },
+                                isSignedInRotate = false,
+                                onGenerateHash = vm::generateFreshHash,
+                                onCreateOrSave = { name, hash ->
+                                    vm.createHashAccount(name, hash)
+                                },
+                                onBack = { unauthMode = "intro" }
+                            )
+                        }
+                        else -> AuthIntroScreen(
+                            onOpenHashSignup = { unauthMode = "hash_signup" },
+                            onOpenHashLogin = { unauthMode = "hash_login" },
+                            onQuickDemoLogin = { vm.loginWithHash("TQ-8F3A-91C2-E4B7") }
+                        )
+                    }
+                }
+            }
+        } else {
+            TalqentAppShell(vm = vm)
+        }
+    }
+}
+
+@Composable
+private fun TalqentAppShell(vm: TalqentViewModel) {
+    val prefs by vm.preferences.collectAsStateWithLifecycle()
+    val profile by vm.profile.collectAsStateWithLifecycle()
+    val savedAccounts by vm.savedAccounts.collectAsStateWithLifecycle()
+    val conversationsState by vm.conversationsState.collectAsStateWithLifecycle()
+    val activeFilter by vm.activeFilter.collectAsStateWithLifecycle()
+    val scheduled by vm.scheduledMessages.collectAsStateWithLifecycle()
+    val calls by vm.callLogs.collectAsStateWithLifecycle()
+    val meetings by vm.meetings.collectAsStateWithLifecycle()
+    val statuses by vm.statuses.collectAsStateWithLifecycle()
+    val broadcasts by vm.broadcasts.collectAsStateWithLifecycle()
+    val blocked by vm.blockedUsers.collectAsStateWithLifecycle()
+    val devices by vm.devices.collectAsStateWithLifecycle()
+    val joinRequests by vm.joinRequests.collectAsStateWithLifecycle()
+    val adminLogs by vm.adminLogs.collectAsStateWithLifecycle()
+    val aiMessages by vm.aiMessages.collectAsStateWithLifecycle()
+    val aiStreaming by vm.aiStreamingText.collectAsStateWithLifecycle()
+    val aiBusy by vm.aiBusy.collectAsStateWithLifecycle()
+    val aiError by vm.aiError.collectAsStateWithLifecycle()
+    val toastMsg by vm.toastMessage.collectAsStateWithLifecycle()
+    val unlocked by vm.appUnlockedThisSession.collectAsStateWithLifecycle()
+    val activeCropLabel by vm.activeCropPhotoLabel.collectAsStateWithLifecycle()
+    val lastDeleted by vm.lastDeletedMessage.collectAsStateWithLifecycle()
+    val inAppBanner by vm.inAppBanner.collectAsStateWithLifecycle()
+    val chatAiBusy by vm.chatAiBusy.collectAsStateWithLifecycle()
+    val chatAiSummary by vm.chatAiSummary.collectAsStateWithLifecycle()
+    val chatAiSmartReplies by vm.chatAiSmartReplies.collectAsStateWithLifecycle()
+    val chatAiTranslation by vm.chatAiTranslation.collectAsStateWithLifecycle()
+    val chatAiError by vm.chatAiError.collectAsStateWithLifecycle()
+
+    val conversations = (conversationsState as? UiState.Success)?.data ?: emptyList()
+    val unreadTotal = conversations.filter { !it.archived && !it.hidden && it.kind != "saved" }.sumOf { it.unreadCount }.toInt()
+    var splitConvId by remember { mutableStateOf<String?>(null) }
+
+    TalqentTheme(
+        themeMode = prefs.themeMode,
+        accentId = prefs.accentId,
+        fontScale = prefs.fontScale,
+        wallpaperId = prefs.wallpaperId,
+        reduceMotion = prefs.reduceMotion
+    ) {
+        if (prefs.appLockEnabled && !unlocked) {
+            AppLockScreen(
+                expectedHash = prefs.appLockPinHash,
+                hashPinFn = vm::hashPin,
+                biometricEnabled = prefs.biometricEnabled,
+                onUnlocked = { vm.unlockAppSession() }
+            )
+            return@TalqentTheme
+        }
+
+        val navController = rememberNavController()
+        val snackbarHostState = remember { SnackbarHostState() }
+        val backStack by navController.currentBackStackEntryAsState()
+        val currentRoute = backStack?.destination?.route ?: TalqentRoutes.CHATS
+
+        LaunchedEffect(toastMsg, lastDeleted) {
+            val msg = toastMsg
+            if (msg != null) {
+                val res = snackbarHostState.showSnackbar(
+                    message = msg,
+                    actionLabel = if (lastDeleted != null && msg == "Message deleted") "Undo" else null
+                )
+                if (res == androidx.compose.material3.SnackbarResult.ActionPerformed && lastDeleted != null) {
+                    vm.undoDeleteMessage()
+                } else if (lastDeleted != null && msg == "Message deleted") {
+                    vm.clearDeletedBuffer()
+                }
+                vm.clearToast()
+            }
+        }
+
+        val showDock = currentRoute in setOf(
+            TalqentRoutes.CHATS,
+            TalqentRoutes.CALLS,
+            TalqentRoutes.VIDEO,
+            TalqentRoutes.PROFILE
+        )
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            NavHost(
+                navController = navController,
+                startDestination = TalqentRoutes.CHATS,
+                modifier = Modifier.fillMaxSize(),
+                enterTransition = {
+                    slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 6 } +
+                        fadeIn(tween(140))
+                },
+                exitTransition = {
+                    slideOutHorizontally(tween(160, easing = FastOutSlowInEasing)) { -it / 12 } +
+                        fadeOut(tween(110))
+                },
+                popEnterTransition = {
+                    slideInHorizontally(tween(175, easing = FastOutSlowInEasing)) { -it / 12 } +
+                        fadeIn(tween(130))
+                },
+                popExitTransition = {
+                    slideOutHorizontally(tween(155, easing = FastOutSlowInEasing)) { it / 6 } +
+                        fadeOut(tween(110))
+                }
+            ) {
+                // Primary 4 Tabs
+                composable(TalqentRoutes.CHATS) {
+                    val g = LocalTalqentGlass.current
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val isWide = maxWidth >= 700.dp
+                        if (isWide) {
+                            val activeConv = conversations.firstOrNull { it.id == splitConvId }
+                                ?: conversations.firstOrNull { !it.archived && !it.hidden && it.kind != "saved" }
+                                ?: conversations.firstOrNull()
+                            val activeConvId = activeConv?.id ?: "conv_mujhe"
+                            LaunchedEffect(activeConvId) { vm.openRemoteChatSocket(activeConvId) }
+                            val paneMessages by vm.observeMessages(activeConvId).collectAsStateWithLifecycle(initialValue = emptyList())
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                Box(modifier = Modifier.width(360.dp).fillMaxHeight()) {
+                                    ChatsScreen(
+                                        conversationsState = conversationsState,
+                                        activeFilter = activeFilter,
+                                        onFilterChange = vm::setFilter,
+                                        onOpenChat = { id ->
+                                            vm.markConversationRead(id)
+                                            splitConvId = id
+                                        },
+                                        onTogglePin = { id, pin -> vm.toggleConversationFlag(id, "pinned", pin) },
+                                        onToggleMute = { id, mute -> vm.toggleConversationFlag(id, "muted", mute) },
+                                        onArchive = { id -> vm.toggleConversationFlag(id, "archived", true) },
+                                        onToggleRead = { id, hasUnread ->
+                                            if (hasUnread) vm.markConversationRead(id) else vm.markConversationUnread(id)
+                                        },
+                                        onOpenAi = { navController.navigate(TalqentRoutes.AI_ASSISTANT) },
+                                        onNavigate = { route -> navController.navigate(route) }
+                                    )
+                                }
+                                Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(g.glassDivider))
+                                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                    ChatScreen(
+                                        conversation = activeConv,
+                                        conversationId = activeConvId,
+                                        messages = paneMessages,
+                                        initialUnreadCount = (activeConv?.unreadCount ?: 0L).toInt(),
+                                        showBackButton = false,
+                                        onBack = {},
+                                        onSendMessage = { txt, kind, dur, reply -> vm.sendMessage(activeConvId, txt, kind, dur, reply) },
+                                        onSaveDraft = { draft -> vm.updateDraft(activeConvId, draft) },
+                                        onToggleStar = { msgId, st -> vm.toggleStar(activeConvId, msgId, st) },
+                                        onReact = { msgId, emoji -> vm.reactMessage(activeConvId, msgId, emoji) },
+                                        onOpenContactInfo = { navController.navigate(TalqentRoutes.contactInfo(activeConvId)) },
+                                        onOpenAttach = { navController.navigate(TalqentRoutes.attachSheet(activeConvId)) },
+                                        onOpenCamera = { navController.navigate(TalqentRoutes.camera(activeConvId)) },
+                                        onOpenVideoNote = { navController.navigate(TalqentRoutes.videoNote(activeConvId)) },
+                                        onStartCall = { peer, media ->
+                                            vm.logCall(peer, media, "outgoing", "In progress")
+                                            navController.navigate(TalqentRoutes.activeCall(peer, media))
+                                        },
+                                        onEditMessage = { msgId, txt -> vm.editMessage(activeConvId, msgId, txt) },
+                                        onDeleteMessage = { msgId -> vm.deleteMessage(activeConvId, msgId) },
+                                        onTogglePinMessage = { msgId -> vm.togglePinMessage(activeConvId, msgId) },
+                                        allConversations = conversations,
+                                        onSetTimer = { t -> vm.setConversationTimer(activeConvId, t) },
+                                        onBulkDelete = { ids -> vm.deleteMessagesBulk(activeConvId, ids) },
+                                        onBulkStar = { ids, st -> vm.starMessagesBulk(activeConvId, ids, st) },
+                                        onForwardMessages = { targetId, list -> vm.forwardMessages(targetId, list) },
+                                        aiBusy = chatAiBusy,
+                                        aiSummary = chatAiSummary,
+                                        aiSmartReplies = chatAiSmartReplies,
+                                        aiTranslation = chatAiTranslation,
+                                        aiError = chatAiError,
+                                        onSummarizeChat = { vm.summarizeChat(activeConvId) },
+                                        onGenerateSmartReplies = { vm.generateChatSmartReplies(activeConvId) },
+                                        onTranslateText = { txt, lang -> vm.translateChatText(txt, lang) },
+                                        onClearAiTools = vm::clearChatAiState
+                                    )
+                                }
+                            }
+                        } else {
+                            ChatsScreen(
+                                conversationsState = conversationsState,
+                                activeFilter = activeFilter,
+                                onFilterChange = vm::setFilter,
+                                onOpenChat = { id ->
+                                    vm.markConversationRead(id)
+                                    navController.navigate(TalqentRoutes.chat(id))
+                                },
+                                onTogglePin = { id, pin -> vm.toggleConversationFlag(id, "pinned", pin) },
+                                onToggleMute = { id, mute -> vm.toggleConversationFlag(id, "muted", mute) },
+                                onArchive = { id -> vm.toggleConversationFlag(id, "archived", true) },
+                                onToggleRead = { id, hasUnread ->
+                                    if (hasUnread) vm.markConversationRead(id) else vm.markConversationUnread(id)
+                                },
+                                onOpenAi = { navController.navigate(TalqentRoutes.AI_ASSISTANT) },
+                                onNavigate = { route -> navController.navigate(route) }
+                            )
+                        }
+                    }
+                }
+                composable(TalqentRoutes.CALLS) {
+                    CallsScreen(
+                        calls = calls,
+                        onStartCall = { peer, media ->
+                            vm.logCall(peer, media, "outgoing", "In progress")
+                            navController.navigate(TalqentRoutes.activeCall(peer, media))
+                        },
+                        onOpenDialpad = { navController.navigate(TalqentRoutes.DIALPAD) },
+                        onOpenGroupCall = { room -> navController.navigate(TalqentRoutes.groupCall(room)) }
+                    )
+                }
+                composable(TalqentRoutes.VIDEO) {
+                    VideoScreen(
+                        meetings = meetings,
+                        onJoinRoom = { room -> navController.navigate(TalqentRoutes.groupCall(room)) },
+                        onOpenMeetings = { navController.navigate(TalqentRoutes.MEETINGS) },
+                        onOpenScheduleMeeting = { navController.navigate(TalqentRoutes.SCHEDULE_MEETING) }
+                    )
+                }
+                composable(TalqentRoutes.PROFILE) {
+                    ProfileScreen(
+                        profile = profile,
+                        notificationsEnabled = prefs.notificationsEnabled,
+                        onToggleNotifications = { enabled ->
+                            vm.updatePreferences(
+                                mapOf("notificationsEnabled" to enabled),
+                                if (enabled) "Notifications enabled" else "Notifications muted"
+                            )
+                        },
+                        onOpenSavedChat = {
+                            val savedId = conversations.firstOrNull { it.title.equals("Saved Messages", true) }?.id
+                                ?: conversations.firstOrNull()?.id
+                                ?: "conv_saved"
+                            navController.navigate(TalqentRoutes.chat(savedId))
+                        },
+                        onSignOut = { vm.logout() },
+                        onNavigate = { navController.navigate(it) }
+                    )
+                }
+
+                // Messaging & Chat Sub-Screens
+                composable(TalqentRoutes.SEARCH) {
+                    ChatsSearchScreen(
+                        conversations = conversations,
+                        onBack = { navController.popBackStack() },
+                        onOpenChat = { id ->
+                            vm.markConversationRead(id)
+                            splitConvId = id
+                            navController.navigate(TalqentRoutes.chat(id))
+                        },
+                        onNavigate = { route -> navController.navigate(route) }
+                    )
+                }
+                composable(
+                    route = TalqentRoutes.CHAT,
+                    arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+                ) { entry ->
+                    val convId = entry.arguments?.getString("conversationId") ?: "conv_mujhe"
+                    LaunchedEffect(convId) { vm.openRemoteChatSocket(convId) }
+                    val conv = conversations.firstOrNull { it.id == convId }
+                    val messages by vm.observeMessages(convId).collectAsStateWithLifecycle(initialValue = emptyList())
+                    ChatScreen(
+                        conversation = conv,
+                        conversationId = convId,
+                        messages = messages,
+                        initialUnreadCount = (conv?.unreadCount ?: 0L).toInt(),
+                        onBack = { navController.popBackStack() },
+                        onSendMessage = { txt, kind, dur, reply -> vm.sendMessage(convId, txt, kind, dur, reply) },
+                        onSaveDraft = { draft -> vm.updateDraft(convId, draft) },
+                        onToggleStar = { msgId, st -> vm.toggleStar(convId, msgId, st) },
+                        onReact = { msgId, emoji -> vm.reactMessage(convId, msgId, emoji) },
+                        onOpenContactInfo = { navController.navigate(TalqentRoutes.contactInfo(convId)) },
+                        onOpenAttach = { navController.navigate(TalqentRoutes.attachSheet(convId)) },
+                        onOpenCamera = { navController.navigate(TalqentRoutes.camera(convId)) },
+                        onOpenVideoNote = { navController.navigate(TalqentRoutes.videoNote(convId)) },
+                        onStartCall = { peer, media ->
+                            vm.logCall(peer, media, "outgoing", "In progress")
+                            navController.navigate(TalqentRoutes.activeCall(peer, media))
+                        },
+                        onEditMessage = { msgId, txt -> vm.editMessage(convId, msgId, txt) },
+                        onDeleteMessage = { msgId -> vm.deleteMessage(convId, msgId) },
+                        onTogglePinMessage = { msgId -> vm.togglePinMessage(convId, msgId) },
+                        allConversations = conversations,
+                        onSetTimer = { t -> vm.setConversationTimer(convId, t) },
+                        onBulkDelete = { ids -> vm.deleteMessagesBulk(convId, ids) },
+                        onBulkStar = { ids, st -> vm.starMessagesBulk(convId, ids, st) },
+                        onForwardMessages = { targetId, list -> vm.forwardMessages(targetId, list) },
+                        aiBusy = chatAiBusy,
+                        aiSummary = chatAiSummary,
+                        aiSmartReplies = chatAiSmartReplies,
+                        aiTranslation = chatAiTranslation,
+                        aiError = chatAiError,
+                        onSummarizeChat = { vm.summarizeChat(convId) },
+                        onGenerateSmartReplies = { vm.generateChatSmartReplies(convId) },
+                        onTranslateText = { txt, lang -> vm.translateChatText(txt, lang) },
+                        onClearAiTools = vm::clearChatAiState
+                    )
+                }
+                composable(
+                    route = TalqentRoutes.CONTACT_INFO,
+                    arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+                ) { entry ->
+                    val convId = entry.arguments?.getString("conversationId") ?: "conv_mujhe"
+                    val conv = conversations.firstOrNull { it.id == convId }
+                    ContactInfoScreen(
+                        conversation = conv,
+                        onBack = { navController.popBackStack() },
+                        onCall = { media ->
+                            val peer = conv?.title ?: "Contact"
+                            vm.logCall(peer, media, "outgoing", "In progress")
+                            navController.navigate(TalqentRoutes.activeCall(peer, media))
+                        },
+                        onOpenMedia = { navController.navigate(TalqentRoutes.mediaGallery(convId)) },
+                        onOpenStarred = { navController.navigate(TalqentRoutes.STARRED_MESSAGES) },
+                        onOpenChannelStats = { navController.navigate(TalqentRoutes.channelStats(convId)) },
+                        onToggleFlag = { field, v -> vm.toggleConversationFlag(convId, field, v) },
+                        onOpenBlocked = { navController.navigate(TalqentRoutes.BLOCKED_USERS) }
+                    )
+                }
+                composable(
+                    route = TalqentRoutes.ATTACH_SHEET,
+                    arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+                ) { entry ->
+                    val convId = entry.arguments?.getString("conversationId") ?: "conv_mujhe"
+                    val conv = conversations.firstOrNull { it.id == convId }
+                    AttachSheetScreen(
+                        conversationTitle = conv?.title ?: "Chat",
+                        onBack = { navController.popBackStack() },
+                        onSendAttachment = { txt, kind -> vm.sendMessage(convId, txt, kind) },
+                        onOpenCamera = { navController.navigate(TalqentRoutes.camera(convId)) },
+                        onOpenVideoNote = { navController.navigate(TalqentRoutes.videoNote(convId)) },
+                        onOpenSchedule = { navController.navigate(TalqentRoutes.SCHEDULED_MESSAGES) }
+                    )
+                }
+                composable(TalqentRoutes.ARCHIVED_CHATS) {
+                    ArchivedChatsScreen(
+                        conversations = conversations,
+                        onOpenChat = { navController.navigate(TalqentRoutes.chat(it)) },
+                        onUnarchive = { vm.toggleConversationFlag(it, "archived", false) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.HIDDEN_CHATS) {
+                    HiddenChatsScreen(
+                        conversations = conversations,
+                        onOpenChat = { navController.navigate(TalqentRoutes.chat(it)) },
+                        onUnhide = { vm.toggleConversationFlag(it, "hidden", false) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.DRAFTS) {
+                    DraftsScreen(
+                        conversations = conversations,
+                        onOpenChat = { navController.navigate(TalqentRoutes.chat(it)) },
+                        onClearDraft = { vm.updateDraft(it, "") },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.SCHEDULED_MESSAGES) {
+                    ScheduledMessagesScreen(
+                        scheduled = scheduled,
+                        onAdd = { recipient, text, label -> vm.scheduleMessage("conv_aarav", recipient, text, label) },
+                        onDelete = vm::deleteScheduled,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.STARRED_MESSAGES) {
+                    StarredMessagesScreen(onBack = { navController.popBackStack() })
+                }
+                composable(TalqentRoutes.NEW_GROUP) {
+                    NewGroupScreen(
+                        onCreateGroup = { title, sub -> vm.createConversation(title, "group", sub) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.BROADCAST_LISTS) {
+                    BroadcastListsScreen(
+                        broadcasts = broadcasts,
+                        onAdd = vm::addBroadcast,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.DISCOVER_CHANNELS) {
+                    DiscoverChannelsScreen(
+                        onJoinChannel = { title, sub -> vm.createConversation(title, "channel", sub) },
+                        onOpenStats = { navController.navigate(TalqentRoutes.channelStats("conv_free")) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(
+                    route = TalqentRoutes.CHANNEL_STATS,
+                    arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+                ) { entry ->
+                    val id = entry.arguments?.getString("conversationId") ?: "conv_free"
+                    val title = conversations.firstOrNull { it.id == id }?.title ?: "free"
+                    ChannelStatsScreen(title = title, onBack = { navController.popBackStack() })
+                }
+                composable(TalqentRoutes.JOIN_REQUESTS) {
+                    JoinRequestsScreen(
+                        requests = joinRequests,
+                        onDecision = vm::handleJoinRequest,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.ADMIN_LOG) {
+                    AdminLogScreen(logs = adminLogs, onBack = { navController.popBackStack() })
+                }
+                composable(TalqentRoutes.CONNECT_NEARBY) {
+                    ConnectNearbyScreen(
+                        onConnect = { name ->
+                            vm.createConversation(name, "direct", "Connected nearby")
+                            vm.showMessage("Waved to $name")
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.STATUS) {
+                    StatusScreen(
+                        statuses = statuses,
+                        onPostStatus = vm::postStatus,
+                        onMarkViewed = vm::markStatusViewed,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                // Calls & Video
+                composable(
+                    route = TalqentRoutes.ACTIVE_CALL,
+                    arguments = listOf(
+                        navArgument("peerName") { type = NavType.StringType },
+                        navArgument("mediaType") { type = NavType.StringType }
+                    )
+                ) { entry ->
+                    val peer = Uri.decode(entry.arguments?.getString("peerName") ?: "Contact")
+                    val media = entry.arguments?.getString("mediaType") ?: "voice"
+                    ActiveCallScreen(
+                        peerName = peer,
+                        mediaType = media,
+                        onEndCall = { duration ->
+                            vm.showMessage("Call ended · $duration")
+                            navController.popBackStack()
+                        }
+                    )
+                }
+                composable(TalqentRoutes.DIALPAD) {
+                    DialpadScreen(
+                        onCallNumber = { number, media ->
+                            vm.logCall(number, media, "outgoing", "In progress")
+                            navController.navigate(TalqentRoutes.activeCall(number, media))
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(
+                    route = TalqentRoutes.GROUP_CALL,
+                    arguments = listOf(navArgument("roomTitle") { type = NavType.StringType })
+                ) { entry ->
+                    val room = Uri.decode(entry.arguments?.getString("roomTitle") ?: "Talqent Room")
+                    GroupCallScreen(roomTitle = room, onLeave = { navController.popBackStack() })
+                }
+                composable(TalqentRoutes.MEETINGS) {
+                    MeetingsScreen(
+                        meetings = meetings,
+                        onJoinRoom = { room -> navController.navigate(TalqentRoutes.groupCall(room)) },
+                        onOpenSchedule = { navController.navigate(TalqentRoutes.SCHEDULE_MEETING) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.SCHEDULE_MEETING) {
+                    ScheduleMeetingScreen(onCreate = vm::createMeeting, onBack = { navController.popBackStack() })
+                }
+
+                // Media & Memories
+                composable(
+                    route = TalqentRoutes.CAMERA,
+                    arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+                ) { entry ->
+                    val convId = entry.arguments?.getString("conversationId") ?: "conv_mujhe"
+                    CameraScreen(
+                        onOpenEditor = { label ->
+                            vm.setCropPhotoLabel(label)
+                            navController.navigate(TalqentRoutes.photoEditor(convId))
+                        },
+                        onOpenVideoNote = { navController.navigate(TalqentRoutes.videoNote(convId)) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(
+                    route = TalqentRoutes.PHOTO_EDITOR,
+                    arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+                ) { entry ->
+                    val convId = entry.arguments?.getString("conversationId") ?: "conv_mujhe"
+                    PhotoEditorScreen(
+                        photoLabel = activeCropLabel,
+                        onOpenCrop = { navController.navigate(TalqentRoutes.cropRotate(convId)) },
+                        onSend = { caption ->
+                            vm.sendMessage(convId, caption, "image")
+                            navController.popBackStack(TalqentRoutes.chat(convId), inclusive = false)
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(
+                    route = TalqentRoutes.CROP_ROTATE,
+                    arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+                ) {
+                    CropRotateScreen(
+                        onApply = {
+                            vm.showMessage("Crop applied")
+                            navController.popBackStack()
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(
+                    route = TalqentRoutes.VIDEO_NOTE,
+                    arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+                ) { entry ->
+                    val convId = entry.arguments?.getString("conversationId") ?: "conv_mujhe"
+                    VideoNoteScreen(
+                        onSendNote = { dur ->
+                            vm.sendMessage(convId, "Video note ($dur)", "video_note", dur)
+                            navController.popBackStack()
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(
+                    route = TalqentRoutes.MEDIA_GALLERY,
+                    arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+                ) { entry ->
+                    val convId = entry.arguments?.getString("conversationId") ?: "conv_mujhe"
+                    val title = conversations.firstOrNull { it.id == convId }?.title ?: "Media"
+                    MediaGalleryScreen(conversationTitle = title, onBack = { navController.popBackStack() })
+                }
+                composable(TalqentRoutes.MEMORIES) {
+                    MemoriesScreen(onBack = { navController.popBackStack() })
+                }
+
+                // AI & Tools
+                composable(TalqentRoutes.AI_ASSISTANT) {
+                    AiAssistantScreen(
+                        messages = aiMessages,
+                        streamingText = aiStreaming,
+                        isBusy = aiBusy,
+                        errorMessage = aiError,
+                        onSendPrompt = vm::askTalqentAi,
+                        onNewThread = vm::clearAiThread,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.TOOLS) {
+                    ToolsScreen(
+                        onNavigate = { route -> navController.navigate(route) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                // Auth / Hash Account Sub-Screens
+                composable(TalqentRoutes.INTRO) {
+                    AuthIntroScreen(
+                        onOpenHashSignup = { navController.navigate(TalqentRoutes.HASH_SIGNUP) },
+                        onOpenHashLogin = { navController.navigate(TalqentRoutes.HASH_LOGIN) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.HASH_LOGIN) {
+                    HashLoginScreen(
+                        currentHash = profile.hashCodeId,
+                        savedAccounts = savedAccounts,
+                        onLoginWithHash = { input ->
+                            val ok = vm.loginWithHash(input)
+                            if (ok) navController.popBackStack()
+                            ok
+                        },
+                        onOpenSignup = { navController.navigate(TalqentRoutes.HASH_SIGNUP) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.HASH_SIGNUP) {
+                    HashSignupScreen(
+                        initialHash = remember { vm.generateFreshHash() },
+                        initialDisplayName = profile.displayName,
+                        isSignedInRotate = true,
+                        onGenerateHash = vm::generateFreshHash,
+                        onCreateOrSave = { _, newHash ->
+                            if (vm.rotateCurrentHash(newHash)) {
+                                navController.popBackStack()
+                            }
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.APP_LOCK) {
+                    AppLockScreen(
+                        expectedHash = prefs.appLockPinHash,
+                        hashPinFn = vm::hashPin,
+                        biometricEnabled = prefs.biometricEnabled,
+                        onUnlocked = {
+                            vm.unlockAppSession()
+                            navController.popBackStack()
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.LOCK_SETUP) {
+                    LockSetupScreen(
+                        preferences = prefs,
+                        hashPinFn = vm::hashPin,
+                        onUpdatePrefs = { updates, msg -> vm.updatePreferences(updates, msg) },
+                        onPreviewLock = { navController.navigate(TalqentRoutes.APP_LOCK) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.ACCOUNTS) {
+                    AccountsScreen(
+                        profile = profile,
+                        savedCount = savedAccounts.size,
+                        onOpenSwitchAccount = { navController.navigate(TalqentRoutes.SWITCH_ACCOUNT) },
+                        onOpenDevices = { navController.navigate(TalqentRoutes.LINKED_DEVICES) },
+                        onOpenHashLogin = { navController.navigate(TalqentRoutes.HASH_LOGIN) },
+                        onOpenHashSignup = { navController.navigate(TalqentRoutes.HASH_SIGNUP) },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.SWITCH_ACCOUNT) {
+                    SwitchAccountScreen(
+                        profile = profile,
+                        savedAccounts = savedAccounts,
+                        onSwitchAccount = { hash -> vm.switchToAccount(hash) },
+                        onAddHashAccount = { vm.logout() },
+                        onSignedOut = { vm.logout() },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                // Profile Sub-Screens
+                composable(TalqentRoutes.EDIT_PROFILE) {
+                    EditProfileScreen(
+                        profile = profile,
+                        onSave = { updates -> vm.updateProfile(updates, "Profile updated") },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.PROFILE_FRAME) {
+                    ProfileFrameScreen(
+                        profile = profile,
+                        onSelectFrame = { frame -> vm.updateProfile(mapOf("frameStyle" to frame), "Profile frame updated") },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.QR_CODE) {
+                    QrCodeScreen(profile = profile, onBack = { navController.popBackStack() })
+                }
+                composable(TalqentRoutes.INVITE_FRIENDS) {
+                    InviteFriendsScreen(profile = profile, onBack = { navController.popBackStack() })
+                }
+                composable(TalqentRoutes.LINKED_DEVICES) {
+                    LinkedDevicesScreen(devices = devices, onRemove = vm::removeDevice, onBack = { navController.popBackStack() })
+                }
+                composable(TalqentRoutes.WRAPPED_STATS) {
+                    WrappedStatsScreen(chatCount = conversations.size, callCount = calls.size, onBack = { navController.popBackStack() })
+                }
+
+                // Settings, Privacy & System
+                composable(TalqentRoutes.SETTINGS) {
+                    SettingsScreen(
+                        preferences = prefs,
+                        onUpdatePrefs = vm::updatePreferences,
+                        onNavigate = { navController.navigate(it) },
+                        onBack = { navController.popBackStack() },
+                        profile = profile
+                    )
+                }
+                composable(TalqentRoutes.PRIVACY) {
+                    PrivacyScreen(preferences = prefs, onNavigate = { navController.navigate(it) }, onBack = { navController.popBackStack() })
+                }
+                composable(TalqentRoutes.PRIVACY_SETTINGS) {
+                    PrivacySettingsScreen(preferences = prefs, onUpdatePrefs = vm::updatePreferences, onBack = { navController.popBackStack() })
+                }
+                composable(TalqentRoutes.PRIVACY_POLICY) {
+                    PrivacyPolicyScreen(onBack = { navController.popBackStack() })
+                }
+                composable(TalqentRoutes.BLOCKED_USERS) {
+                    BlockedUsersScreen(blocked = blocked, onUnblock = vm::unblockUser, onBack = { navController.popBackStack() })
+                }
+                composable(TalqentRoutes.THEME_COLOURS) {
+                    ThemeColoursScreen(preferences = prefs, onUpdatePrefs = vm::updatePreferences, onBack = { navController.popBackStack() })
+                }
+                composable(TalqentRoutes.FONT_SIZE) {
+                    FontSizeScreen(preferences = prefs, onUpdatePrefs = vm::updatePreferences, onBack = { navController.popBackStack() })
+                }
+                composable(TalqentRoutes.WALLPAPER) {
+                    WallpaperScreen(preferences = prefs, onUpdatePrefs = vm::updatePreferences, onBack = { navController.popBackStack() })
+                }
+                composable(TalqentRoutes.BACKUP_RESTORE) {
+                    BackupRestoreScreen(
+                        onBackupNow = { vm.showMessage("Local hash snapshot verified just now") },
+                        onExportEncrypted = vm::exportEncryptedBackupJson,
+                        onImportEncrypted = vm::importEncryptedBackupJson,
+                        onNotify = vm::showMessage,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.STORAGE_USAGE) {
+                    StorageUsageScreen(
+                        onClearCache = { vm.showMessage("Cleared 40 MB temporary cache") },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.EMAIL_RECOVERY) {
+                    EmailRecoveryScreen(
+                        profile = profile,
+                        onSaveEmail = { mail -> vm.updateProfile(mapOf("recoveryEmail" to mail), "Recovery email saved") },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                composable(TalqentRoutes.BATTERY_HELP) {
+                    BatteryHelpScreen(onBack = { navController.popBackStack() })
+                }
+            }
+
+            if (showDock) {
+                FloatingGlassDock(
+                    currentRoute = currentRoute,
+                    unreadBadgeCount = unreadTotal,
+                    onNavigateTab = { tab ->
+                        if (tab != currentRoute) {
+                            navController.navigate(tab) {
+                                popUpTo(TalqentRoutes.CHATS) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
+
+            InAppNotificationBanner(
+                event = inAppBanner,
+                privacyMaskEnabled = prefs.appLockEnabled,
+                onOpen = { convId ->
+                    vm.markConversationRead(convId)
+                    navController.navigate(TalqentRoutes.chat(convId))
+                },
+                onDismiss = vm::dismissInAppBanner,
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = if (showDock) 84.dp else 16.dp)
+            )
+        }
+    }
+}
