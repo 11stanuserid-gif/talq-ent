@@ -24,9 +24,12 @@ import com.example.data.model.UserProfile
 import com.example.data.remote.ApiResult
 import com.example.data.remote.BackendAppVersion
 import com.example.data.remote.BackendHealth
+import com.example.data.remote.FeatureFlags
+import com.example.data.remote.LoginApiResult
 import com.example.data.remote.TalqentApiClient
 import com.example.data.remote.TalqentSocketEvent
 import com.example.data.remote.TalqentWebSocketManager
+import com.example.data.remote.TwoFactorSetup
 import com.example.data.repository.TalqentAiRepository
 import com.example.util.BackupCryptoHelper
 import com.example.util.timerLabelToMillis
@@ -64,11 +67,32 @@ class TalqentViewModel(
     private val _backendVersion = MutableStateFlow<BackendAppVersion?>(null)
     val backendVersion: StateFlow<BackendAppVersion?> = _backendVersion.asStateFlow()
 
+    private val _checkingUpdate = MutableStateFlow(false)
+    val checkingUpdate: StateFlow<Boolean> = _checkingUpdate.asStateFlow()
+
     private val _wsConnected = MutableStateFlow(false)
     val wsConnected: StateFlow<Boolean> = _wsConnected.asStateFlow()
 
     private val _remoteAgentCode = MutableStateFlow<String?>(null)
     val remoteAgentCode: StateFlow<String?> = _remoteAgentCode.asStateFlow()
+
+    private val _featureFlags = MutableStateFlow(FeatureFlags())
+    val featureFlags: StateFlow<FeatureFlags> = _featureFlags.asStateFlow()
+
+    private val _twoFactorEnabled = MutableStateFlow(false)
+    val twoFactorEnabled: StateFlow<Boolean> = _twoFactorEnabled.asStateFlow()
+
+    private val _twoFactorSetup = MutableStateFlow<TwoFactorSetup?>(null)
+    val twoFactorSetup: StateFlow<TwoFactorSetup?> = _twoFactorSetup.asStateFlow()
+
+    private val _twoFactorBackupCodes = MutableStateFlow<List<String>>(emptyList())
+    val twoFactorBackupCodes: StateFlow<List<String>> = _twoFactorBackupCodes.asStateFlow()
+
+    private val _twoFactorBusy = MutableStateFlow(false)
+    val twoFactorBusy: StateFlow<Boolean> = _twoFactorBusy.asStateFlow()
+
+    private val _twoFactorError = MutableStateFlow<String?>(null)
+    val twoFactorError: StateFlow<String?> = _twoFactorError.asStateFlow()
 
     private val _activeHashId = MutableStateFlow<String?>(null)
     val activeHashId: StateFlow<String?> = _activeHashId.asStateFlow()
@@ -93,7 +117,7 @@ class TalqentViewModel(
     private val _appUnlockedThisSession = MutableStateFlow(false)
     val appUnlockedThisSession: StateFlow<Boolean> = _appUnlockedThisSession.asStateFlow()
 
-    private val _activeCropPhotoLabel = MutableStateFlow("Evening_Lake.jpg")
+    private val _activeCropPhotoLabel = MutableStateFlow("")
     val activeCropPhotoLabel: StateFlow<String> = _activeCropPhotoLabel.asStateFlow()
 
     private val _activeFilter = MutableStateFlow("all")
@@ -189,8 +213,11 @@ class TalqentViewModel(
         .map { it?.aiMessages.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
 
+    val allMessages: StateFlow<List<com.example.data.model.ChatMessage>> = _snapshot
+        .map { snap -> snap?.messagesByConv?.values?.flatten().orEmpty() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT), emptyList())
+
     init {
-        store.ensureDemoAccount()
         _savedAccounts.value = store.listAccounts()
         val active = store.getActiveHashId()
         if (active != null && _savedAccounts.value.any { it.hashId.equals(active, true) }) {
@@ -200,6 +227,7 @@ class TalqentViewModel(
         }
         checkBackendHealth()
         fetchBackendAppVersion()
+        fetchFeatureFlags(hash = null)
         // Lightweight sweep loop for disappearing messages
         viewModelScope.launch {
             while (true) {
@@ -225,11 +253,28 @@ class TalqentViewModel(
     }
 
     private fun fetchBackendAppVersion() {
+        checkForAppUpdate(manual = false)
+    }
+
+    fun checkForAppUpdate(manual: Boolean = false) {
+        if (_checkingUpdate.value) return
+        _checkingUpdate.value = true
         viewModelScope.launch {
-            val res = apiClient.getAppVersion()
-            if (res is ApiResult.Ok) {
-                _backendVersion.value = res.value
+            when (val res = apiClient.getAppVersion()) {
+                is ApiResult.Ok -> {
+                    _backendVersion.value = res.value
+                    if (manual) {
+                        val ver = res.value.name.ifBlank { res.value.code.toString() }
+                        _toastMessage.value = "Latest release on server: v$ver"
+                    }
+                }
+                is ApiResult.Err -> {
+                    if (manual) {
+                        _toastMessage.value = "Could not check updates (${res.message})"
+                    }
+                }
             }
+            _checkingUpdate.value = false
         }
     }
 
@@ -237,6 +282,232 @@ class TalqentViewModel(
         if (hash.isBlank()) return
         wsManager.connectUser(hash)
         syncRemoteChats(hash)
+        syncDeviceAndSecurityState(hash)
+        fetchFeatureFlags(hash)
+        fetchTwoFactorStatus(hash)
+    }
+
+    fun fetchFeatureFlags(hash: String? = _activeHashId.value) {
+        viewModelScope.launch {
+            when (val res = apiClient.getFeatureFlags(hash)) {
+                is ApiResult.Ok -> _featureFlags.value = res.value
+                is ApiResult.Err -> Log.d(TAG, "Feature flags fetch skipped: ${res.message}")
+            }
+        }
+    }
+
+    fun fetchTwoFactorStatus(hash: String? = _activeHashId.value) {
+        val clean = hash?.trim().orEmpty()
+        if (clean.isBlank()) return
+        viewModelScope.launch {
+            when (val res = apiClient.getTwoFactorStatus(clean)) {
+                is ApiResult.Ok -> _twoFactorEnabled.value = res.value.twoFactorEnabled
+                is ApiResult.Err -> Log.d(TAG, "2FA status fetch skipped: ${res.message}")
+            }
+        }
+    }
+
+    fun startTwoFactorSetup() {
+        val hash = _activeHashId.value?.trim().orEmpty()
+        if (hash.isBlank() || _twoFactorBusy.value) return
+        _twoFactorBusy.value = true
+        _twoFactorError.value = null
+        _twoFactorBackupCodes.value = emptyList()
+        viewModelScope.launch {
+            when (val res = apiClient.setupTwoFactor(hash)) {
+                is ApiResult.Ok -> _twoFactorSetup.value = res.value
+                is ApiResult.Err -> _twoFactorError.value = res.message
+            }
+            _twoFactorBusy.value = false
+        }
+    }
+
+    fun confirmEnableTwoFactor(code: String) {
+        val hash = _activeHashId.value?.trim().orEmpty()
+        val cleanCode = code.trim()
+        if (hash.isBlank() || _twoFactorBusy.value) return
+        if (cleanCode.length < 6) {
+            _twoFactorError.value = "Enter the 6-digit code from your authenticator app."
+            return
+        }
+        _twoFactorBusy.value = true
+        _twoFactorError.value = null
+        viewModelScope.launch {
+            when (val res = apiClient.enableTwoFactor(hash, cleanCode)) {
+                is ApiResult.Ok -> {
+                    _twoFactorEnabled.value = res.value.twoFactorEnabled
+                    _twoFactorSetup.value = null
+                    _twoFactorBackupCodes.value = res.value.backupCodes
+                    _toastMessage.value = "Two-factor authentication enabled"
+                }
+                is ApiResult.Err -> _twoFactorError.value = res.message
+            }
+            _twoFactorBusy.value = false
+        }
+    }
+
+    fun disableTwoFactor(code: String) {
+        val hash = _activeHashId.value?.trim().orEmpty()
+        val cleanCode = code.trim()
+        if (hash.isBlank() || _twoFactorBusy.value) return
+        if (cleanCode.length < 6) {
+            _twoFactorError.value = "Enter a valid 6-digit or backup code."
+            return
+        }
+        _twoFactorBusy.value = true
+        _twoFactorError.value = null
+        viewModelScope.launch {
+            when (val res = apiClient.disableTwoFactor(hash, cleanCode)) {
+                is ApiResult.Ok -> {
+                    _twoFactorEnabled.value = false
+                    _twoFactorSetup.value = null
+                    _twoFactorBackupCodes.value = emptyList()
+                    _toastMessage.value = "Two-factor authentication disabled"
+                }
+                is ApiResult.Err -> _twoFactorError.value = res.message
+            }
+            _twoFactorBusy.value = false
+        }
+    }
+
+    fun clearTwoFactorSetupSecrets() {
+        _twoFactorSetup.value = null
+        _twoFactorBackupCodes.value = emptyList()
+        _twoFactorError.value = null
+    }
+
+    /** Reports non-sensitive client error telemetry (never sends `hash`). */
+    fun reportClientError(
+        message: String,
+        path: String? = null,
+        stack: String? = null,
+        level: String = "error"
+    ) {
+        viewModelScope.launch {
+            apiClient.reportClientError(
+                message = message,
+                path = path,
+                stack = stack,
+                level = level
+            )
+        }
+    }
+
+    private fun syncDeviceAndSecurityState(hash: String) {
+        viewModelScope.launch {
+            val pubKeyB64Url = ensureEcdhPublicKeyBase64Url()
+            if (pubKeyB64Url.isNotBlank()) {
+                apiClient.registerPubKey(hash, pubKeyB64Url)
+            }
+            val deviceLabel = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim().ifBlank { "Android Device" }
+            apiClient.registerDevice(hash, deviceLabel, "Android", pubKeyB64Url)
+
+            when (val devRes = apiClient.getDevices(hash)) {
+                is ApiResult.Ok -> {
+                    val arr = devRes.value.optJSONArray("devices") ?: devRes.value.optJSONArray("items")
+                    if (arr != null && arr.length() > 0) {
+                        val remoteDevices = buildList {
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.optJSONObject(i) ?: continue
+                                val id = obj.optString("id").ifBlank { "dev_$i" }
+                                val name = obj.optString("name").ifBlank { deviceLabel }
+                                val platform = obj.optString("platform", "Android")
+                                val active = obj.optString("lastActive", obj.optString("updatedAt", "Synced"))
+                                add(
+                                    LinkedDevice(
+                                        id = id,
+                                        name = name,
+                                        platform = platform,
+                                        location = obj.optString("location", "Remote"),
+                                        lastActiveLabel = active,
+                                        currentDevice = name == deviceLabel
+                                    )
+                                )
+                            }
+                        }
+                        if (remoteDevices.isNotEmpty()) {
+                            mutate { snap -> snap.copy(devices = remoteDevices) }
+                        }
+                    }
+                }
+                is ApiResult.Err -> Log.d(TAG, "Remote devices sync skipped: ${devRes.message}")
+            }
+
+            when (val blkRes = apiClient.getBlocks(hash)) {
+                is ApiResult.Ok -> {
+                    val arr = blkRes.value.optJSONArray("blocks") ?: blkRes.value.optJSONArray("items")
+                    if (arr != null) {
+                        val remoteBlocked = buildList {
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.optJSONObject(i)
+                                if (obj != null) {
+                                    val code = obj.optString("agentCode", obj.optString("id", "blk_$i"))
+                                    val name = obj.optString("name", code)
+                                    add(
+                                        BlockedUser(
+                                            id = code,
+                                            displayName = name,
+                                            handle = obj.optString("username", "").let { if (it.isNotBlank()) "@${it.removePrefix("@")}" else "" },
+                                            blockedAtLabel = obj.optString("createdAt", "Active")
+                                        )
+                                    )
+                                } else {
+                                    val code = arr.optString(i)
+                                    if (code.isNotBlank()) add(BlockedUser(id = code, displayName = code))
+                                }
+                            }
+                        }
+                        mutate { snap -> snap.copy(blocked = remoteBlocked) }
+                    }
+                }
+                is ApiResult.Err -> Log.d(TAG, "Remote blocks sync skipped: ${blkRes.message}")
+            }
+
+            when (val mtgRes = apiClient.getMeetings(hash)) {
+                is ApiResult.Ok -> {
+                    if (mtgRes.value.isNotEmpty()) {
+                        val remoteMeetings = mtgRes.value.map { rm ->
+                            Meeting(
+                                id = rm.id,
+                                title = rm.title,
+                                hostName = rm.hostName.ifBlank { _snapshot.value?.profile?.displayName ?: "Host" },
+                                scheduleLabel = rm.meetAt.ifBlank { "Scheduled" },
+                                code = rm.code,
+                                participantsCount = 1L,
+                                status = rm.status,
+                                notes = ""
+                            )
+                        }
+                        mutate { snap -> snap.copy(meetings = remoteMeetings) }
+                    }
+                }
+                is ApiResult.Err -> Log.d(TAG, "Remote meetings sync skipped: ${mtgRes.message}")
+            }
+        }
+    }
+
+    private fun ensureEcdhPublicKeyBase64Url(): String {
+        return runCatching {
+            val kpg = java.security.KeyPairGenerator.getInstance("EC")
+            kpg.initialize(java.security.spec.ECGenParameterSpec("secp256r1"))
+            val pub = kpg.generateKeyPair().public as java.security.interfaces.ECPublicKey
+            val xBytes = pub.w.affineX.toByteArray()
+            val yBytes = pub.w.affineY.toByteArray()
+            fun fit32(src: ByteArray): ByteArray {
+                val out = ByteArray(32)
+                if (src.size >= 32) {
+                    System.arraycopy(src, src.size - 32, out, 0, 32)
+                } else {
+                    System.arraycopy(src, 0, out, 32 - src.size, src.size)
+                }
+                return out
+            }
+            val raw = ByteArray(65)
+            raw[0] = 0x04
+            System.arraycopy(fit32(xBytes), 0, raw, 1, 32)
+            System.arraycopy(fit32(yBytes), 0, raw, 33, 32)
+            android.util.Base64.encodeToString(raw, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING)
+        }.getOrDefault("")
     }
 
     fun syncRemoteChats(hashOverride: String? = null) {
@@ -315,6 +586,42 @@ class TalqentViewModel(
         }
     }
 
+    /** Loads older paginated chat history via `GET /api/chat?id=&limit=&before=SEQ`. */
+    fun loadOlderMessages(conversationId: String, beforeSeq: Long, limit: Int = 50) {
+        val hash = _activeHashId.value ?: return
+        if (beforeSeq <= 0L) return
+        viewModelScope.launch {
+            val myCode = _remoteAgentCode.value.orEmpty()
+            when (val res = apiClient.getChatMessages(hash, conversationId, myCode, limit = limit, beforeSeq = beforeSeq)) {
+                is ApiResult.Ok -> {
+                    if (res.value.isNotEmpty()) {
+                        mutate { snap ->
+                            val existing = snap.messagesByConv[conversationId].orEmpty()
+                            val existingIds = existing.map { it.id }.toSet()
+                            val older = res.value.filterNot { it.id in existingIds }.map { rm ->
+                                ChatMessage(
+                                    id = rm.id,
+                                    conversationId = conversationId,
+                                    senderName = rm.senderName,
+                                    text = rm.text,
+                                    timeLabel = rm.timeLabel.ifBlank { LocalTalqentStore.nowLabel() },
+                                    outgoing = rm.isMine,
+                                    status = "read",
+                                    createdAtMs = rm.createdAtMs
+                                )
+                            }
+                            if (older.isEmpty()) snap
+                            else snap.copy(
+                                messagesByConv = snap.messagesByConv + (conversationId to (older + existing).sortedBy { it.createdAtMs })
+                            )
+                        }
+                    }
+                }
+                is ApiResult.Err -> Log.d(TAG, "Pagination load failed: ${res.message}")
+            }
+        }
+    }
+
     fun registerAccountLive(displayName: String, onComplete: (HashAccount) -> Unit) {
         val cleanName = displayName.trim().ifBlank { "Talqent User" }
         viewModelScope.launch {
@@ -332,6 +639,115 @@ class TalqentViewModel(
                 }
             }
         }
+    }
+
+    fun loginWithHashAsync(hashInput: String, onResult: (Boolean, String?) -> Unit) {
+        loginWithHashAndCodeAsync(hashInput, null, null) { ok, twoFactorRequired, err ->
+            if (twoFactorRequired) {
+                onResult(false, "Two-factor authentication code required.")
+            } else {
+                onResult(ok, err)
+            }
+        }
+    }
+
+    fun loginWithHashAndCodeAsync(
+        hashInput: String,
+        totpCode: String? = null,
+        backupCode: String? = null,
+        onResult: (ok: Boolean, twoFactorRequired: Boolean, error: String?) -> Unit
+    ) {
+        val clean = hashInput.trim()
+        val has2faCode = !totpCode.isNullOrBlank() || !backupCode.isNullOrBlank()
+        if (!has2faCode) {
+            val local = store.loginWithHash(clean)
+            if (local != null) {
+                _savedAccounts.value = store.listAccounts()
+                _activeHashId.value = local.hashId
+                _snapshot.value = store.loadAccountSnapshot(local.hashId)
+                _appUnlockedThisSession.value = false
+                _activeFilter.value = "all"
+                _toastMessage.value = "Logged in as ${local.displayName}"
+                connectBackendSession(local.hashId)
+                onResult(true, false, null)
+                return
+            }
+        }
+        if (clean.length < 6) {
+            onResult(false, false, "Please enter a valid hash.")
+            return
+        }
+        viewModelScope.launch {
+            when (val res = apiClient.loginWith2fa(clean, totpCode, backupCode)) {
+                is LoginApiResult.Ok -> {
+                    val agentName = res.agent.name.ifBlank { "Talqent User" }
+                    val acc = store.createHashAccount(agentName, clean)
+                    _remoteAgentCode.value = res.agent.code
+                    _savedAccounts.value = store.listAccounts()
+                    _activeHashId.value = acc.hashId
+                    _snapshot.value = store.loadAccountSnapshot(acc.hashId)
+                    if (res.agent.username.isNotBlank()) {
+                        updateProfile(mapOf("handle" to "@${res.agent.username.removePrefix("@")}"), successMsg = "")
+                    }
+                    _appUnlockedThisSession.value = false
+                    _activeFilter.value = "all"
+                    _toastMessage.value = "Signed in as ${acc.displayName}"
+                    connectBackendSession(acc.hashId)
+                    onResult(true, false, null)
+                }
+                is LoginApiResult.TwoFactorRequired -> {
+                    onResult(false, true, null)
+                }
+                is LoginApiResult.Err -> {
+                    val msg = when {
+                        has2faCode && res.code == 401 -> "Invalid authenticator or backup code."
+                        res.code == 401 || res.code == 404 -> "Hash not found on server or this device."
+                        else -> "Sign in failed (${res.message})."
+                    }
+                    if (res.code >= 500) {
+                        reportClientError(
+                            message = "Login HTTP ${res.code}: ${res.message}",
+                            path = "/api/login",
+                            level = "error"
+                        )
+                    }
+                    onResult(false, false, msg)
+                }
+            }
+        }
+    }
+
+    fun registerWithBackend(
+        displayName: String,
+        fallbackHash: String,
+        onComplete: (Boolean) -> Unit
+    ) {
+        val cleanName = displayName.trim().ifBlank { "Talqent User" }
+        viewModelScope.launch {
+            when (val res = apiClient.register(cleanName)) {
+                is ApiResult.Ok -> {
+                    val liveHash = res.value.hash.ifBlank { fallbackHash }
+                    _remoteAgentCode.value = res.value.agent.code
+                    val acc = createHashAccount(res.value.agent.name.ifBlank { cleanName }, liveHash)
+                    if (res.value.agent.code.isNotBlank()) {
+                        mutate { snap ->
+                            snap.copy(profile = snap.profile.copy(phone = "Code: ${res.value.agent.code}"))
+                        }
+                        _toastMessage.value = "Account live · Code ${res.value.agent.code}"
+                    }
+                    onComplete(true)
+                }
+                is ApiResult.Err -> {
+                    Log.w(TAG, "Live register unavailable, using local hash: ${res.message}")
+                    createHashAccount(cleanName, fallbackHash)
+                    onComplete(true)
+                }
+            }
+        }
+    }
+
+    fun sendTypingIndicator() {
+        wsManager.sendTyping()
     }
 
     fun connectDirectByCode(agentCode: String) {
@@ -372,6 +788,15 @@ class TalqentViewModel(
                 }
                 is TalqentSocketEvent.Typing -> {
                     Log.d(TAG, "${event.senderName} typing in ${event.chatId}")
+                }
+                is TalqentSocketEvent.Read -> {
+                    mutate { snap ->
+                        val msgs = snap.messagesByConv[event.chatId] ?: return@mutate snap
+                        val updated = msgs.map { m ->
+                            if (m.outgoing && m.status != "read") m.copy(status = "read") else m
+                        }
+                        snap.copy(messagesByConv = snap.messagesByConv + (event.chatId to updated))
+                    }
                 }
                 is TalqentSocketEvent.Notification -> {
                     triggerInAppBanner(event.chatId, event.title, event.text)
@@ -512,6 +937,12 @@ class TalqentViewModel(
     }
 
     fun logout() {
+        val prevHash = _activeHashId.value
+        val currentDeviceId = _snapshot.value?.devices?.firstOrNull { it.currentDevice }?.id
+        if (!prevHash.isNullOrBlank()) {
+            // Unlinks this device server-side without rotating the user's hash
+            viewModelScope.launch { apiClient.logoutDevice(prevHash, currentDeviceId) }
+        }
         wsManager.disconnectAll()
         _wsConnected.value = false
         _remoteAgentCode.value = null
@@ -523,6 +954,40 @@ class TalqentViewModel(
         _aiBusy.value = false
         _aiError.value = null
         _savedAccounts.value = store.listAccounts()
+    }
+
+    /** Calls `POST /api/hash/rotate` on the live backend and updates local active hash if returned. */
+    fun rotateHashOnBackend() {
+        val currentHash = _activeHashId.value ?: return
+        viewModelScope.launch {
+            when (val res = apiClient.rotateHashRemote(currentHash)) {
+                is ApiResult.Ok -> {
+                    val newHash = res.value.optString("hash", res.value.optString("newHash", "")).trim()
+                    if (newHash.isNotBlank()) {
+                        rotateCurrentHash(newHash)
+                        wsManager.connectUser(newHash)
+                    } else {
+                        _toastMessage.value = "Hash rotation requested"
+                    }
+                }
+                is ApiResult.Err -> _toastMessage.value = res.message
+            }
+        }
+    }
+
+    /** Revokes all linked devices via `POST /api/devices/revoke-all`. */
+    fun revokeAllDevices() {
+        val hash = _activeHashId.value ?: return
+        viewModelScope.launch {
+            when (val res = apiClient.revokeAllDevices(hash)) {
+                is ApiResult.Ok -> {
+                    mutate(toast = "All other devices revoked") { snap ->
+                        snap.copy(devices = snap.devices.filter { it.currentDevice })
+                    }
+                }
+                is ApiResult.Err -> _toastMessage.value = res.message
+            }
+        }
     }
 
     override fun onCleared() {
@@ -624,16 +1089,155 @@ class TalqentViewModel(
         }
         viewModelScope.launch {
             val activeHash = _activeHashId.value
-            val sentViaWs = if (!activeHash.isNullOrBlank()) {
-                wsManager.sendChatMessage(clean, msgId)
-            } else false
-            if (!sentViaWs && !activeHash.isNullOrBlank() && kind == "text") {
-                apiClient.sendMessage(activeHash, conversationId, clean, msgId)
+            val isLocalSaved = _snapshot.value?.conversations?.firstOrNull { it.id == conversationId }?.kind == "saved"
+            if (isLocalSaved || activeHash.isNullOrBlank()) {
+                updateMessageStatus(conversationId, msgId, "sent")
+                return@launch
             }
-            delay(250L)
-            updateMessageStatus(conversationId, msgId, "sent")
-            delay(650L)
-            updateMessageStatus(conversationId, msgId, "read")
+            val sentViaWs = wsManager.sendChatMessage(clean, msgId)
+            if (sentViaWs) {
+                updateMessageStatus(conversationId, msgId, "sent")
+                return@launch
+            }
+            when (val res = apiClient.sendMessage(activeHash, conversationId, clean, msgId)) {
+                is ApiResult.Ok -> updateMessageStatus(conversationId, msgId, "sent")
+                is ApiResult.Err -> {
+                    updateMessageStatus(conversationId, msgId, "failed")
+                    Log.w(TAG, "sendMessage failed: ${res.message}")
+                }
+            }
+        }
+    }
+
+    fun sendFileAttachment(
+        conversationId: String,
+        dataUrl: String,
+        fileName: String,
+        fileSize: Long,
+        caption: String,
+        kind: String
+    ) {
+        val msgId = LocalTalqentStore.newId("msg")
+        val time = LocalTalqentStore.nowLabel()
+        val nowMs = System.currentTimeMillis()
+        mutate { snap ->
+            val msg = ChatMessage(
+                id = msgId,
+                conversationId = conversationId,
+                senderName = snap.profile.displayName,
+                text = caption,
+                timeLabel = time,
+                outgoing = true,
+                status = "sending",
+                kind = kind,
+                createdAtMs = nowMs
+            )
+            val existingMsgs = snap.messagesByConv[conversationId].orEmpty()
+            val updatedConvs = snap.conversations.map { c ->
+                if (c.id == conversationId) c.copy(lastMessage = caption, lastTimeLabel = time, updatedAtMs = nowMs) else c
+            }
+            snap.copy(conversations = updatedConvs, messagesByConv = snap.messagesByConv + (conversationId to (existingMsgs + msg)))
+        }
+        viewModelScope.launch {
+            val activeHash = _activeHashId.value
+            if (activeHash.isNullOrBlank()) {
+                updateMessageStatus(conversationId, msgId, "sent")
+                return@launch
+            }
+            when (val res = apiClient.sendFileMessage(activeHash, conversationId, caption, dataUrl, fileName, fileSize, msgId)) {
+                is ApiResult.Ok -> updateMessageStatus(conversationId, msgId, "sent")
+                is ApiResult.Err -> {
+                    updateMessageStatus(conversationId, msgId, "failed")
+                    _toastMessage.value = res.message
+                }
+            }
+        }
+    }
+
+    /**
+     * Multipart upload via `POST /api/upload` (max 8 MB) followed by `POST /api/send` with `fileId`.
+     * Avoids sending base64 twice over the wire.
+     */
+    fun sendUploadedFileAttachment(
+        conversationId: String,
+        fileBytes: ByteArray,
+        fileName: String,
+        mimeType: String = "application/octet-stream",
+        caption: String = "",
+        kind: String = "file",
+        durationSec: Int? = null
+    ) {
+        val msgId = LocalTalqentStore.newId("msg")
+        val time = LocalTalqentStore.nowLabel()
+        val nowMs = System.currentTimeMillis()
+        mutate { snap ->
+            val msg = ChatMessage(
+                id = msgId,
+                conversationId = conversationId,
+                senderName = snap.profile.displayName,
+                text = caption.ifBlank { fileName },
+                timeLabel = time,
+                outgoing = true,
+                status = "sending",
+                kind = kind,
+                durationLabel = if (durationSec != null && durationSec > 0) "${durationSec}s" else "",
+                createdAtMs = nowMs
+            )
+            val existingMsgs = snap.messagesByConv[conversationId].orEmpty()
+            val updatedConvs = snap.conversations.map { c ->
+                if (c.id == conversationId) c.copy(lastMessage = caption.ifBlank { fileName }, lastTimeLabel = time, updatedAtMs = nowMs) else c
+            }
+            snap.copy(conversations = updatedConvs, messagesByConv = snap.messagesByConv + (conversationId to (existingMsgs + msg)))
+        }
+        viewModelScope.launch {
+            val activeHash = _activeHashId.value
+            if (activeHash.isNullOrBlank()) {
+                updateMessageStatus(conversationId, msgId, "sent")
+                return@launch
+            }
+            when (val uploadRes = apiClient.uploadFile(activeHash, conversationId, fileBytes, fileName, mimeType, kind, durationSec)) {
+                is ApiResult.Ok -> {
+                    val info = uploadRes.value
+                    when (val sendRes = apiClient.sendUploadedFileMessage(activeHash, conversationId, info.fileId, info.fileName, info.fileSize, caption, msgId)) {
+                        is ApiResult.Ok -> updateMessageStatus(conversationId, msgId, "sent")
+                        is ApiResult.Err -> {
+                            updateMessageStatus(conversationId, msgId, "failed")
+                            _toastMessage.value = sendRes.message
+                        }
+                    }
+                }
+                is ApiResult.Err -> {
+                    updateMessageStatus(conversationId, msgId, "failed")
+                    _toastMessage.value = uploadRes.message
+                }
+            }
+        }
+    }
+
+    fun createPoll(conversationId: String, question: String, options: List<String>) {
+        val cleanQ = question.trim()
+        val cleanOpts = options.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleanQ.isEmpty() || cleanOpts.size < 2) return
+        val formatted = "Poll: $cleanQ (${cleanOpts.joinToString(" / ")})"
+        sendMessage(conversationId, formatted, kind = "poll")
+        val activeHash = _activeHashId.value
+        if (!activeHash.isNullOrBlank()) {
+            viewModelScope.launch {
+                when (val res = apiClient.createPoll(activeHash, conversationId, cleanQ, cleanOpts)) {
+                    is ApiResult.Ok -> _toastMessage.value = "Poll created"
+                    is ApiResult.Err -> Log.d(TAG, "Remote poll skipped: ${res.message}")
+                }
+            }
+        }
+    }
+
+    fun reportConversation(conversationId: String, reason: String = "Abuse or spam report") {
+        val activeHash = _activeHashId.value ?: return
+        viewModelScope.launch {
+            when (val res = apiClient.reportTarget(activeHash, conversationId, reason)) {
+                is ApiResult.Ok -> _toastMessage.value = "Report submitted"
+                is ApiResult.Err -> _toastMessage.value = res.message
+            }
         }
     }
 
@@ -655,6 +1259,11 @@ class TalqentViewModel(
                     if (c.id == conversationId) c.copy(disappearingTimer = timerLabel) else c
                 }
             )
+        }
+        val hash = _activeHashId.value
+        if (!hash.isNullOrBlank()) {
+            val sec = (timerLabelToMillis(timerLabel) / 1000L).toInt()
+            viewModelScope.launch { apiClient.setDisappearing(hash, conversationId, sec) }
         }
     }
 
@@ -867,12 +1476,19 @@ class TalqentViewModel(
     }
 
     fun markConversationRead(conversationId: String) {
+        val lastSeq = _snapshot.value?.messagesByConv?.get(conversationId)
+            ?.lastOrNull()?.id?.substringAfterLast("_")?.toLongOrNull()
         mutate { snap ->
             snap.copy(
                 conversations = snap.conversations.map { c ->
                     if (c.id == conversationId) c.copy(unreadCount = 0L) else c
                 }
             )
+        }
+        val hash = _activeHashId.value
+        if (!hash.isNullOrBlank()) {
+            if (lastSeq != null && lastSeq > 0L) wsManager.sendReadReceipt(lastSeq)
+            viewModelScope.launch { apiClient.markChatRead(hash, conversationId, lastSeq) }
         }
     }
 
@@ -901,6 +1517,11 @@ class TalqentViewModel(
             } else snap.conversations
             snap.copy(conversations = updatedConvs, messagesByConv = snap.messagesByConv + (conversationId to msgs))
         }
+        val hash = _activeHashId.value
+        val seq = messageId.substringAfterLast("_").toLongOrNull()
+        if (!hash.isNullOrBlank() && seq != null && seq > 0L) {
+            viewModelScope.launch { apiClient.editMessageRemote(hash, conversationId, seq, clean) }
+        }
     }
 
     fun deleteMessage(conversationId: String, messageId: String) {
@@ -915,6 +1536,11 @@ class TalqentViewModel(
                 } else c
             }
             snap.copy(conversations = updatedConvs, messagesByConv = snap.messagesByConv + (conversationId to msgs))
+        }
+        val hash = _activeHashId.value
+        val seq = messageId.substringAfterLast("_").toLongOrNull()
+        if (!hash.isNullOrBlank() && seq != null && seq > 0L) {
+            viewModelScope.launch { apiClient.deleteMessageRemote(hash, conversationId, seq) }
         }
     }
 
@@ -951,9 +1577,44 @@ class TalqentViewModel(
             }
             snap.copy(messagesByConv = snap.messagesByConv + (conversationId to updated))
         }
+        val hash = _activeHashId.value
+        if (!hash.isNullOrBlank()) {
+            val seq = messageId.substringAfterLast("_").toLongOrNull() ?: 0L
+            if (seq > 0L) {
+                viewModelScope.launch { apiClient.pinMessage(hash, conversationId, seq) }
+            }
+        }
     }
 
-    fun createConversation(title: String, kind: String, subtitle: String) {
+    fun openOrCreateSavedConversation(): String {
+        val snap = _snapshot.value
+        val existing = snap?.conversations?.firstOrNull {
+            it.kind == "saved" || it.title.equals("Saved Messages", ignoreCase = true)
+        }
+        if (existing != null) return existing.id
+        val savedId = "conv_saved_${(_activeHashId.value ?: "local").take(8)}"
+        mutate { current ->
+            if (current.conversations.any { it.id == savedId }) return@mutate current
+            val savedConv = Conversation(
+                id = savedId,
+                title = "Saved Messages",
+                subtitle = "Private encrypted notes",
+                lastMessage = "No saved notes yet",
+                lastTimeLabel = "",
+                unreadCount = 0L,
+                avatarInitials = "SM",
+                avatarTone = "teal",
+                kind = "saved",
+                online = false,
+                memberCount = 1L,
+                updatedAtMs = System.currentTimeMillis()
+            )
+            current.copy(conversations = listOf(savedConv) + current.conversations)
+        }
+        return savedId
+    }
+
+    fun createConversation(title: String, kind: String, subtitle: String, memberCodes: List<String> = emptyList()) {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return
         val initials = cleanTitle.split(" ")
@@ -974,30 +1635,26 @@ class TalqentViewModel(
                 id = convId,
                 title = cleanTitle,
                 subtitle = subtitle.ifBlank { kind.replaceFirstChar { it.uppercase() } },
-                lastMessage = "Conversation started",
+                lastMessage = "No messages yet",
                 lastTimeLabel = time,
                 unreadCount = 0L,
                 avatarInitials = initials,
                 avatarTone = tone,
                 kind = kind,
-                online = true,
-                memberCount = if (kind == "direct") 2L else 12L,
+                online = false,
+                memberCount = if (kind == "direct") 2L else (1L + memberCodes.size.toLong()),
                 updatedAtMs = nowMs
             )
-            val welcomeMsg = ChatMessage(
-                id = LocalTalqentStore.newId("msg"),
-                conversationId = convId,
-                senderName = cleanTitle,
-                text = "Welcome to $cleanTitle on Talqent.",
-                timeLabel = time,
-                outgoing = false,
-                status = "read",
-                createdAtMs = nowMs
-            )
-            snap.copy(
-                conversations = listOf(newConv) + snap.conversations,
-                messagesByConv = snap.messagesByConv + (convId to listOf(welcomeMsg))
-            )
+            snap.copy(conversations = listOf(newConv) + snap.conversations)
+        }
+        val hash = _activeHashId.value
+        if (!hash.isNullOrBlank() && (kind == "group" || kind == "channel")) {
+            viewModelScope.launch {
+                val res = apiClient.createChat(hash, cleanTitle, memberCodes = memberCodes, kind = kind)
+                if (res is ApiResult.Ok) {
+                    syncRemoteChats(hash)
+                }
+            }
         }
     }
 
@@ -1017,6 +1674,11 @@ class TalqentViewModel(
             }
             snap.copy(messagesByConv = snap.messagesByConv + (conversationId to msgs))
         }
+        val hash = _activeHashId.value
+        val seq = messageId.substringAfterLast("_").toLongOrNull()
+        if (!hash.isNullOrBlank() && seq != null && seq > 0L) {
+            viewModelScope.launch { apiClient.reactMessageRemote(hash, conversationId, seq, reaction) }
+        }
     }
 
     fun updateProfile(updates: Map<String, Any>, successMsg: String = "Profile saved") {
@@ -1025,7 +1687,8 @@ class TalqentViewModel(
             rotateCurrentHash(requestedHash)
             return
         }
-        mutate(toast = successMsg) { snap ->
+        val toastOut = successMsg.ifBlank { null }
+        mutate(toast = toastOut) { snap ->
             var p = snap.profile
             updates.forEach { (k, v) ->
                 when (k) {
@@ -1050,6 +1713,13 @@ class TalqentViewModel(
                 }
             }
             snap.copy(profile = p)
+        }
+        val activeHash = _activeHashId.value
+        val newHandle = (updates["handle"] as? String)?.trim()?.removePrefix("@")
+        if (!activeHash.isNullOrBlank() && !newHandle.isNullOrBlank()) {
+            viewModelScope.launch {
+                apiClient.setUsername(activeHash, newHandle)
+            }
         }
     }
 
@@ -1076,6 +1746,29 @@ class TalqentViewModel(
             }
             snap.copy(preferences = pr)
         }
+        val activeHash = _activeHashId.value
+        val pr = _snapshot.value?.preferences
+        if (!activeHash.isNullOrBlank() && pr != null &&
+            (updates.containsKey("readReceipts") || updates.containsKey("typingIndicators") || updates.containsKey("lastSeenVisibility"))
+        ) {
+            viewModelScope.launch {
+                apiClient.updatePrivacy(activeHash, pr.readReceipts, pr.typingIndicators, pr.lastSeenVisibility)
+            }
+        }
+    }
+
+    fun getStorageStats(): Triple<Long, Int, Int> {
+        val hash = _activeHashId.value ?: return Triple(0L, 0, 0)
+        val snap = _snapshot.value ?: return Triple(0L, 0, 0)
+        val allMsgs = snap.messagesByConv.values.flatten()
+        val mediaItems = allMsgs.count { it.kind in setOf("image", "file", "voice", "video_note") }
+        return Triple(store.estimateSnapshotBytes(hash), allMsgs.size, mediaItems)
+    }
+
+    fun clearAppCache() {
+        val clearedBytes = store.clearAppCacheBytes()
+        val kb = (clearedBytes / 1024L).coerceAtLeast(0L)
+        _toastMessage.value = if (kb > 0L) "Cleared $kb KB temporary cache" else "Cache is already clean"
     }
 
     fun scheduleMessage(conversationId: String, recipientName: String, text: String, whenLabel: String) {
@@ -1091,6 +1784,10 @@ class TalqentViewModel(
                 status = "pending"
             )
             snap.copy(scheduled = listOf(item) + snap.scheduled)
+        }
+        val hash = _activeHashId.value
+        if (!hash.isNullOrBlank()) {
+            viewModelScope.launch { apiClient.scheduleMessageRemote(hash, conversationId, cleanText, whenLabel) }
         }
     }
 
@@ -1124,19 +1821,24 @@ class TalqentViewModel(
     fun createMeeting(title: String, scheduleLabel: String, notes: String) {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return
+        val meetAt = scheduleLabel.ifBlank { "Today · 6:00 PM" }
         mutate(toast = "Meeting scheduled") { snap ->
             val code = "tq-" + (100..999).random() + "-" + (100..999).random()
             val item = Meeting(
                 id = LocalTalqentStore.newId("mtg"),
                 title = cleanTitle,
                 hostName = snap.profile.displayName,
-                scheduleLabel = scheduleLabel.ifBlank { "Today · 6:00 PM" },
+                scheduleLabel = meetAt,
                 code = code,
                 participantsCount = 1L,
                 status = "upcoming",
                 notes = notes
             )
             snap.copy(meetings = listOf(item) + snap.meetings)
+        }
+        val hash = _activeHashId.value
+        if (!hash.isNullOrBlank()) {
+            viewModelScope.launch { apiClient.createMeeting(hash, cleanTitle, meetAt) }
         }
     }
 
@@ -1184,15 +1886,52 @@ class TalqentViewModel(
         }
     }
 
+    /** Sends one message to up to 50 chats via `POST /api/broadcasts`. */
+    fun sendBroadcastMessage(chatIds: List<String>, text: String) {
+        val hash = _activeHashId.value ?: return
+        val clean = text.trim()
+        if (clean.isEmpty() || chatIds.isEmpty()) return
+        viewModelScope.launch {
+            when (val res = apiClient.sendBroadcast(hash, chatIds, clean, cid = LocalTalqentStore.newId("bcmsg"))) {
+                is ApiResult.Ok -> _toastMessage.value = "Broadcast sent to ${res.value.sent} chat${if (res.value.sent == 1) "" else "s"}"
+                is ApiResult.Err -> _toastMessage.value = res.message
+            }
+        }
+    }
+
     fun unblockUser(blockedId: String) {
         mutate(toast = "User unblocked") { snap ->
             snap.copy(blocked = snap.blocked.filterNot { it.id == blockedId })
+        }
+        val activeHash = _activeHashId.value
+        if (!activeHash.isNullOrBlank()) {
+            viewModelScope.launch { apiClient.blockUser(activeHash, blockedId, blocked = false) }
+        }
+    }
+
+    fun blockUser(targetCode: String, displayName: String) {
+        val cleanCode = targetCode.trim()
+        if (cleanCode.isEmpty()) return
+        mutate(toast = "Blocked $displayName") { snap ->
+            val exists = snap.blocked.any { it.id == cleanCode }
+            val next = if (exists) snap.blocked else listOf(
+                BlockedUser(id = cleanCode, displayName = displayName.ifBlank { cleanCode }, blockedAtLabel = LocalTalqentStore.nowLabel())
+            ) + snap.blocked
+            snap.copy(blocked = next)
+        }
+        val activeHash = _activeHashId.value
+        if (!activeHash.isNullOrBlank()) {
+            viewModelScope.launch { apiClient.blockUser(activeHash, cleanCode, blocked = true) }
         }
     }
 
     fun removeDevice(deviceId: String) {
         mutate(toast = "Device unlinked") { snap ->
             snap.copy(devices = snap.devices.filterNot { it.id == deviceId })
+        }
+        val hash = _activeHashId.value
+        if (!hash.isNullOrBlank()) {
+            viewModelScope.launch { apiClient.deleteDevice(hash, deviceId) }
         }
     }
 
@@ -1273,16 +2012,7 @@ class TalqentViewModel(
     fun clearAiThread() {
         _aiError.value = null
         mutate { snap ->
-            snap.copy(
-                aiMessages = listOf(
-                    AiMessage(
-                        id = LocalTalqentStore.newId("ai"),
-                        role = "model",
-                        text = "Started a fresh thread. How can I help with your chats today?",
-                        timeLabel = "Now"
-                    )
-                )
-            )
+            snap.copy(aiMessages = emptyList())
         }
     }
 

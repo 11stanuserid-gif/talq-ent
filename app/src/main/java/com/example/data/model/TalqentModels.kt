@@ -9,16 +9,16 @@ data class HashAccount(
 
 data class UserProfile(
     val id: String = "",
-    val displayName: String = "Aarav Mehta",
-    val handle: String = "@aarav",
-    val bio: String = "Calm conversations powered by Talqent.",
-    val statusText: String = "Available · Quiet hours 11 PM",
-    val avatarInitials: String = "AM",
+    val displayName: String = "Talqent User",
+    val handle: String = "",
+    val bio: String = "",
+    val statusText: String = "Available",
+    val avatarInitials: String = "TQ",
     val frameStyle: String = "obsidian_ring",
-    val phone: String = "+91 98204 11209",
+    val phone: String = "",
     val recoveryEmail: String = "",
     val email: String = "",
-    val hashCodeId: String = "TQ-8F3A-91C2-E4B7",
+    val hashCodeId: String = "",
     val seeded: Boolean = false
 )
 

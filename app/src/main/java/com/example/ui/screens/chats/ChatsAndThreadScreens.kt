@@ -8,6 +8,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -79,6 +82,7 @@ import androidx.compose.material.icons.rounded.SentimentSatisfied
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -108,6 +112,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -132,7 +137,13 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalUriHandler
+import com.example.data.remote.BackendAppVersion
+import com.example.ui.components.AppUpdateBanner
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.ChatAiToolsDialog
+import com.example.ui.components.isUpdateAvailable
+import com.example.ui.components.launchAppUpdate
+import com.example.ui.components.rememberInstalledAppVersion
 import com.example.ui.components.DisappearingTimerDialog
 import com.example.ui.components.ForwardPickerDialog
 import com.example.ui.components.LinkPreviewCard
@@ -147,6 +158,7 @@ import com.example.ui.components.GlassPill
 import com.example.ui.components.GlassRowItem
 import com.example.ui.components.GlassSubHeader
 import com.example.ui.components.GlassToggleRow
+import com.example.ui.components.MascotMood
 import com.example.ui.components.MentionSuggestionsCard
 import com.example.ui.components.MessageContextMenuDialog
 import com.example.ui.components.PhotoLightboxDialog
@@ -154,6 +166,7 @@ import com.example.ui.components.PinnedMessageStrip
 import com.example.ui.components.ResponsiveGlassContainer
 import com.example.ui.components.SwipeToReplyContainer
 import com.example.ui.components.SwipeableConversationRow
+import com.example.ui.components.TalqentAnimatedMascot
 import com.example.ui.components.TalqentAvatar
 import com.example.ui.components.TalqentEmptyState
 import com.example.ui.components.TalqentFilterChip
@@ -180,10 +193,30 @@ fun ChatsScreen(
     onTogglePin: (String, Boolean) -> Unit = { _, _ -> },
     onToggleMute: (String, Boolean) -> Unit = { _, _ -> },
     onArchive: (String) -> Unit = {},
-    onToggleRead: (String, Boolean) -> Unit = { _, _ -> }
+    onToggleRead: (String, Boolean) -> Unit = { _, _ -> },
+    backendVersion: BackendAppVersion? = null,
+    checkingUpdate: Boolean = false,
+    onCheckUpdate: () -> Unit = {}
 ) {
     val g = LocalTalqentGlass.current
+    val context = LocalContext.current
     var menuExpanded by remember { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var bannerDismissedForCode by remember { mutableIntStateOf(-1) }
+    val installedVersion = rememberInstalledAppVersion()
+    val hasUpdate = isUpdateAvailable(installedVersion, backendVersion)
+    val showBanner = hasUpdate && backendVersion != null && bannerDismissedForCode != backendVersion.code
+
+    if (showUpdateDialog) {
+        AppUpdateDialog(
+            installed = installedVersion,
+            remote = backendVersion,
+            checking = checkingUpdate,
+            onCheckAgain = onCheckUpdate,
+            onUpdateNow = { remote -> launchAppUpdate(context, remote) },
+            onDismiss = { showUpdateDialog = false }
+        )
+    }
 
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -213,6 +246,34 @@ fun ChatsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
+                            IconButton(
+                                onClick = {
+                                    if (backendVersion == null && !checkingUpdate) {
+                                        onCheckUpdate()
+                                    }
+                                    showUpdateDialog = true
+                                },
+                                modifier = Modifier.testTag("header_update_btn")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.SystemUpdate,
+                                        contentDescription = if (hasUpdate) "App update available" else "Check for app updates",
+                                        tint = if (hasUpdate) g.brand else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                    if (hasUpdate) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(g.brand)
+                                                .border(1.dp, g.glassHeader, CircleShape)
+                                        )
+                                    }
+                                }
+                            }
                             IconButton(
                                 onClick = { onNavigate(TalqentRoutes.SEARCH) },
                                 modifier = Modifier.testTag("header_search_btn")
@@ -271,6 +332,15 @@ fun ChatsScreen(
                                             }
                                         )
                                     }
+                                    DropdownMenuItem(
+                                        text = { Text(if (hasUpdate) "Update Available" else "Check for Updates") },
+                                        leadingIcon = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = g.brand) },
+                                        onClick = {
+                                            menuExpanded = false
+                                            showUpdateDialog = true
+                                            onCheckUpdate()
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -306,6 +376,23 @@ fun ChatsScreen(
                         .height(1.dp)
                         .background(g.glassDivider)
                 )
+            }
+
+            // In-app update banner (shown automatically whenever backend has a newer release)
+            AnimatedVisibility(visible = showBanner) {
+                if (backendVersion != null) {
+                    ResponsiveGlassContainer(
+                        maxWidth = 640.dp,
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp)
+                    ) {
+                        AppUpdateBanner(
+                            remote = backendVersion,
+                            onOpenDetails = { showUpdateDialog = true },
+                            onUpdateClick = { launchAppUpdate(context, backendVersion) },
+                            onDismiss = { bannerDismissedForCode = backendVersion.code }
+                        )
+                    }
+                }
             }
 
             // Full-Height Frosted Glass Conversation Card (responsive width + skeleton + stable keys)
@@ -385,17 +472,34 @@ fun ChatsScreen(
                             ) {
                                 if (visible.isEmpty()) {
                                     item(key = "chats_empty_state") {
-                                        TalqentEmptyState(
-                                            icon = Icons.Outlined.ChatBubbleOutline,
-                                            title = "No chats found",
-                                            subtitle = if (activeFilter != "all") {
-                                                "Clear your filter to see all conversations."
-                                            } else {
-                                                "Start a new message or group to get going."
-                                            },
-                                            actionLabel = if (activeFilter != "all") "Reset filter" else null,
-                                            onAction = { onFilterChange("all") }
-                                        )
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            TalqentAnimatedMascot(
+                                                size = 112.dp,
+                                                mood = MascotMood.IDLE,
+                                                showSpeedStreaks = true,
+                                                enableFlightLoop = false,
+                                                showGroundShadow = true,
+                                                enableTapBounce = true,
+                                                contentDescription = "Talqent"
+                                            )
+                                            TalqentEmptyState(
+                                                icon = Icons.Outlined.ChatBubbleOutline,
+                                                title = "No chats yet",
+                                                subtitle = if (activeFilter != "all") {
+                                                    "Clear your filter to see all conversations."
+                                                } else {
+                                                    "Connect with an agent code, @username, or join a group to start messaging."
+                                                },
+                                                actionLabel = if (activeFilter != "all") "Reset filter" else "Connect by Code",
+                                                onAction = {
+                                                    if (activeFilter != "all") onFilterChange("all")
+                                                    else onNavigate(TalqentRoutes.CONNECT_NEARBY)
+                                                }
+                                            )
+                                        }
                                     }
                                 } else {
                                     items(
@@ -617,6 +721,7 @@ fun ChatScreen(
     var showAiDialog by remember { mutableStateOf(false) }
     var aiTranslateSeed by remember { mutableStateOf("") }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    val sendSwooshProgress = remember { Animatable(1f) }
     var micGranted by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -651,7 +756,7 @@ fun ChatScreen(
     }
 
     val listState = rememberLazyListState()
-    val peerTitle = conversation?.title ?: "Aarav Mehta"
+    val peerTitle = conversation?.title ?: "Chat"
     val peerShort = peerTitle.split(" ").firstOrNull() ?: peerTitle
     val isGroup = conversation?.kind == "group"
     val pinnedMessage = remember(messages) { messages.firstOrNull { it.pinned } }
@@ -672,8 +777,9 @@ fun ChatScreen(
             messages.size > 4 && lastVisible < messages.lastIndex
         }
     }
-    val groupMembers = remember(isGroup) {
-        if (isGroup) listOf("Aarav", "Priya", "mujhe", "muse", "everyone") else emptyList()
+    val groupMembers = remember(isGroup, messages) {
+        if (!isGroup) emptyList()
+        else (messages.mapNotNull { it.senderName.takeIf { n -> n.isNotBlank() } } + "everyone").distinct()
     }
     val mentionQuery = remember(inputText, isGroup) {
         if (!isGroup) null
@@ -873,10 +979,10 @@ fun ChatScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             TalqentAvatar(
-                                initials = conversation?.avatarInitials ?: "AM",
+                                initials = conversation?.avatarInitials ?: peerTitle.take(2).uppercase(),
                                 tone = conversation?.avatarTone ?: "teal",
                                 size = 40.dp,
-                                online = conversation?.online ?: true
+                                online = conversation?.online == true
                             )
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -1385,43 +1491,74 @@ fun ChatScreen(
                             )
                         }
                         val hasText = inputText.isNotBlank()
-                        Surface(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                if (hasText) {
-                                    val outgoing = inputText.trim()
-                                    val editId = editingMessageId
-                                    val quote = replyText ?: ""
-                                    inputText = ""
-                                    editingMessageId = null
-                                    replySender = null
-                                    replyText = null
-                                    if (editId != null) {
-                                        onEditMessage(editId, outgoing)
+                        Box(contentAlignment = Alignment.Center) {
+                            Surface(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    if (hasText) {
+                                        val outgoing = inputText.trim()
+                                        val editId = editingMessageId
+                                        val quote = replyText ?: ""
+                                        inputText = ""
+                                        editingMessageId = null
+                                        replySender = null
+                                        replyText = null
+                                        if (editId != null) {
+                                            onEditMessage(editId, outgoing)
+                                        } else {
+                                            onSendMessage(outgoing, "text", "", quote)
+                                            scope.launch {
+                                                sendSwooshProgress.snapTo(0f)
+                                                sendSwooshProgress.animateTo(1f, tween(540, easing = FastOutSlowInEasing))
+                                            }
+                                        }
                                     } else {
-                                        onSendMessage(outgoing, "text", "", quote)
+                                        if (micGranted) {
+                                            recordingVoice = true
+                                        } else {
+                                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
                                     }
-                                } else {
-                                    if (micGranted) {
-                                        recordingVoice = true
-                                    } else {
-                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    }
+                                },
+                                shape = CircleShape,
+                                color = g.brand,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag(if (hasText) "chat_send_btn" else "chat_mic_btn")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (hasText) Icons.AutoMirrored.Rounded.Send else Icons.Rounded.Mic,
+                                        contentDescription = if (hasText) "Send message" else "Record voice note",
+                                        tint = g.onBrand,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
-                            },
-                            shape = CircleShape,
-                            color = g.brand,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag(if (hasText) "chat_send_btn" else "chat_mic_btn")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (hasText) Icons.AutoMirrored.Rounded.Send else Icons.Rounded.Mic,
-                                    contentDescription = if (hasText) "Send message" else "Record voice note",
-                                    tint = g.onBrand,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                            }
+                            // Playful mini Talqent ghost zooming freely out of the Send button with multiple tiny waves!
+                            if (sendSwooshProgress.value < 0.99f) {
+                                val p = sendSwooshProgress.value
+                                Box(
+                                    modifier = Modifier.graphicsLayer {
+                                        translationX = (p * 34f).dp.toPx()
+                                        translationY = (-p * 56f).dp.toPx()
+                                        rotationZ = 16f + p * 14f
+                                        scaleX = 0.72f + (1f - p) * 0.36f
+                                        scaleY = 0.72f + (1f - p) * 0.36f
+                                        alpha = (1f - p * p).coerceIn(0f, 1f)
+                                    }
+                                ) {
+                                    TalqentAnimatedMascot(
+                                        size = 34.dp,
+                                        mood = MascotMood.IDLE,
+                                        showGroundShadow = false,
+                                        showSpeedStreaks = true,
+                                        enableFlightLoop = false,
+                                        enableTapBounce = false,
+                                        flightSpeedOverride = 0.85f,
+                                        contentDescription = null
+                                    )
+                                }
                             }
                         }
                     }
@@ -1853,7 +1990,8 @@ fun ContactInfoScreen(
     onOpenStarred: () -> Unit,
     onOpenChannelStats: () -> Unit,
     onToggleFlag: (String, Boolean) -> Unit,
-    onOpenBlocked: () -> Unit
+    onOpenBlocked: () -> Unit,
+    onReport: (() -> Unit)? = null
 ) {
     val g = LocalTalqentGlass.current
     val name = conversation?.title ?: "Contact"
@@ -1872,7 +2010,7 @@ fun ContactInfoScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             TalqentAvatar(
-                                conversation?.avatarInitials ?: "T",
+                                conversation?.avatarInitials ?: name.take(1).uppercase(),
                                 conversation?.avatarTone ?: "teal",
                                 82.dp,
                                 online = conversation?.online == true,
@@ -1881,7 +2019,7 @@ fun ContactInfoScreen(
                             Spacer(Modifier.height(12.dp))
                             Text(name, style = MaterialTheme.typography.headlineMedium)
                             Text(
-                                conversation?.subtitle?.ifBlank { "Online · Talqent verified" } ?: "Online",
+                                conversation?.subtitle?.ifBlank { if (conversation.online) "Online" else "Direct chat" } ?: "Direct chat",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1935,6 +2073,10 @@ fun ContactInfoScreen(
                 item {
                     GlassPanel(contentPadding = PaddingValues(8.dp)) {
                         GlassRowItem(Icons.Rounded.Block, "Block or Manage Access", "Review blocked accounts", iconTint = g.danger, onClick = onOpenBlocked, testTag = "contact_block_row")
+                        if (onReport != null) {
+                            GlassDivider()
+                            GlassRowItem(Icons.Rounded.Block, "Report Conversation", "Submit abuse report to moderation", iconTint = g.danger, onClick = onReport, testTag = "contact_report_row")
+                        }
                     }
                 }
             }
@@ -1942,12 +2084,14 @@ fun ContactInfoScreen(
     }
 }
 
-/** Screen 6: Attach Sheet (uses zero-permission Android Photo Picker) */
+/** Screen 6: Attach Sheet (zero-permission Android Photo Picker, Document picker & real Poll composer) */
 @Composable
 fun AttachSheetScreen(
     conversationTitle: String,
     onBack: () -> Unit,
     onSendAttachment: (String, String) -> Unit,
+    onSendFile: ((dataUrl: String, fileName: String, fileSize: Long, caption: String, kind: String) -> Unit)? = null,
+    onCreatePoll: ((question: String, options: List<String>) -> Unit)? = null,
     onOpenCamera: () -> Unit,
     onOpenVideoNote: () -> Unit,
     onOpenSchedule: () -> Unit
@@ -1956,18 +2100,103 @@ fun AttachSheetScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pickedPhotoUri by remember { mutableStateOf<Uri?>(null) }
-    var compressedKb by remember { mutableStateOf<Int?>(null) }
+    var compressedWebpBytes by remember { mutableStateOf<ByteArray?>(null) }
     val lazyPreview by rememberAsyncWebpImage(pickedPhotoUri, maxDimension = 720)
+    var showPollDialog by remember { mutableStateOf(false) }
+    var pollQuestion by remember { mutableStateOf("") }
+    var pollOpt1 by remember { mutableStateOf("") }
+    var pollOpt2 by remember { mutableStateOf("") }
+    var pollOpt3 by remember { mutableStateOf("") }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             pickedPhotoUri = uri
-            compressedKb = null
+            compressedWebpBytes = null
             scope.launch {
                 val webp = WebpPhotoHelper.loadDownsampledWebp(context, uri, maxDimension = 1080, quality = 82)
-                compressedKb = webp?.second?.size?.div(1024)?.coerceAtLeast(1)
+                compressedWebpBytes = webp?.second
             }
         }
+    }
+
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val resolver = context.contentResolver
+                var displayName = "attachment"
+                resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) displayName = cursor.getString(idx).orEmpty().ifBlank { "attachment" }
+                    }
+                }
+                val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+                val mime = resolver.getType(uri) ?: "application/octet-stream"
+                if (onSendFile != null && bytes.isNotEmpty() && bytes.size <= 3_500_000) {
+                    val dataUrl = "data:$mime;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                    onSendFile(dataUrl, displayName, bytes.size.toLong(), "File: $displayName", "file")
+                } else {
+                    onSendAttachment("File: $displayName", "file")
+                }
+                onBack()
+            }
+        }
+    }
+
+    if (showPollDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showPollDialog = false },
+            title = { Text("Create Poll") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = pollQuestion,
+                        onValueChange = { pollQuestion = it },
+                        label = { Text("Question") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = pollOpt1,
+                        onValueChange = { pollOpt1 = it },
+                        label = { Text("Option 1") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = pollOpt2,
+                        onValueChange = { pollOpt2 = it },
+                        label = { Text("Option 2") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = pollOpt3,
+                        onValueChange = { pollOpt3 = it },
+                        label = { Text("Option 3 (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.Button(
+                    onClick = {
+                        val opts = listOf(pollOpt1, pollOpt2, pollOpt3).map { it.trim() }.filter { it.isNotEmpty() }
+                        if (pollQuestion.isNotBlank() && opts.size >= 2) {
+                            onCreatePoll?.invoke(pollQuestion.trim(), opts)
+                                ?: onSendAttachment("Poll: ${pollQuestion.trim()} (${opts.joinToString(" / ")})", "poll")
+                            showPollDialog = false
+                            onBack()
+                        }
+                    },
+                    enabled = pollQuestion.isNotBlank() && listOf(pollOpt1, pollOpt2, pollOpt3).count { it.isNotBlank() } >= 2
+                ) { Text("Send Poll") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showPollDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 
     val actions: List<Triple<String, ImageVector, () -> Unit>> = listOf(
@@ -1977,22 +2206,12 @@ fun AttachSheetScreen(
         Triple("Camera", Icons.Rounded.CameraAlt, onOpenCamera),
         Triple("Video Note", Icons.Rounded.Videocam, onOpenVideoNote),
         Triple("Document", Icons.Rounded.Description) {
-            onSendAttachment("Attached: Talqent_Notes.pdf", "file")
-            onBack()
-        },
-        Triple("Location", Icons.Rounded.LocationOn) {
-            onSendAttachment("Pinned Location · Live for 1 hour", "location")
-            onBack()
+            documentPicker.launch(arrayOf("*/*"))
         },
         Triple("Quick Poll", Icons.Rounded.Poll) {
-            onSendAttachment("Poll: Evening sync at 5:30 PM or 6:00 PM?", "poll")
-            onBack()
+            showPollDialog = true
         },
-        Triple("Schedule", Icons.Rounded.ScheduleSend, onOpenSchedule),
-        Triple("Voice Memo", Icons.Rounded.Mic) {
-            onSendAttachment("Voice note attached", "voice")
-            onBack()
-        }
+        Triple("Schedule", Icons.Rounded.ScheduleSend, onOpenSchedule)
     )
 
     GlassCanvas {
@@ -2006,6 +2225,7 @@ fun AttachSheetScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (pickedPhotoUri != null) {
+                    val kb = compressedWebpBytes?.size?.div(1024)?.coerceAtLeast(1)
                     GlassPanel(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -2033,7 +2253,7 @@ fun AttachSheetScreen(
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("Ready to send (WebP)", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    text = if (compressedKb != null) "Optimized · ${compressedKb} KB" else "Compressing...",
+                                    text = if (kb != null) "Optimized · $kb KB" else "Compressing...",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -2041,8 +2261,14 @@ fun AttachSheetScreen(
                             GlassPill(
                                 selected = true,
                                 onClick = {
-                                    val sizeLabel = compressedKb?.let { " · WebP ${it} KB" } ?: " · WebP"
-                                    onSendAttachment("Shared photo$sizeLabel", "image")
+                                    val bytes = compressedWebpBytes
+                                    val sizeLabel = kb?.let { " · WebP $it KB" } ?: " · WebP"
+                                    if (onSendFile != null && bytes != null) {
+                                        val dataUrl = "data:image/webp;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                                        onSendFile(dataUrl, "photo.webp", bytes.size.toLong(), "Photo$sizeLabel", "image")
+                                    } else {
+                                        onSendAttachment("Photo$sizeLabel", "image")
+                                    }
                                     onBack()
                                 },
                                 testTag = "attach_send_webp_btn"

@@ -80,7 +80,9 @@ import com.example.ui.components.GlassDivider
 import com.example.ui.components.GlassPanel
 import com.example.ui.components.GlassPill
 import com.example.ui.components.GlassSubHeader
+import com.example.ui.components.MascotMood
 import com.example.ui.components.ResponsiveGlassContainer
+import com.example.ui.components.TalqentAnimatedMascot
 import com.example.ui.components.TalqentAvatar
 import com.example.ui.components.TalqentEmptyState
 import com.example.ui.components.TalqentFilterChip
@@ -99,23 +101,30 @@ private data class QuickCallPeer(
     val media: String
 )
 
-private val quickCallPeers = listOf(
-    QuickCallPeer("mujhe", "mujhe", "M", "teal", "voice"),
-    QuickCallPeer("Aarav", "Aarav Mehta", "AM", "teal", "voice"),
-    QuickCallPeer("muse", "muse", "M", "silver", "video"),
-    QuickCallPeer("babu", "babu", "B", "graphite", "voice"),
-    QuickCallPeer("free", "free", "F", "charcoal", "voice")
-)
-
 /** Screen 11: Talqent — Calls (Glass) — exact layout parity */
 @Composable
 fun CallsScreen(
     calls: List<CallLog>,
+    conversations: List<com.example.data.model.Conversation> = emptyList(),
     onStartCall: (String, String) -> Unit,
     onOpenDialpad: () -> Unit,
     onOpenGroupCall: (String) -> Unit
 ) {
     val g = LocalTalqentGlass.current
+    val quickCallPeers = remember(conversations) {
+        conversations
+            .filter { !it.hidden && !it.archived && it.kind != "saved" }
+            .take(5)
+            .map { c ->
+                QuickCallPeer(
+                    name = c.title.split(" ").firstOrNull().orEmpty().ifBlank { c.title },
+                    fullName = c.title,
+                    initials = c.avatarInitials.ifBlank { c.title.take(2).uppercase() },
+                    tone = c.avatarTone,
+                    media = "voice"
+                )
+            }
+    }
     var filter by remember { mutableStateOf("all") }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -260,58 +269,60 @@ fun CallsScreen(
                         }
                     }
 
-                    // Quick Call Favorites Strip (exact 5-column grid)
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Quick call",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            quickCallPeers.forEach { peer ->
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable { onStartCall(peer.fullName, peer.media) }
-                                        .padding(vertical = 4.dp)
-                                        .testTag("quick_call_${peer.name.lowercase()}")
-                                ) {
-                                    Box(modifier = Modifier.size(48.dp)) {
-                                        TalqentAvatar(
-                                            initials = peer.initials,
-                                            tone = peer.tone,
-                                            size = 48.dp
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .size(18.dp)
-                                                .align(Alignment.BottomEnd)
-                                                .clip(CircleShape)
-                                                .background(g.brand)
-                                                .border(2.dp, g.canvas, CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = if (peer.media == "video") Icons.Rounded.Videocam else Icons.Rounded.Call,
-                                                contentDescription = null,
-                                                tint = g.onBrand,
-                                                modifier = Modifier.size(10.dp)
+                    // Quick Call Favorites Strip (derived from real active contacts)
+                    if (quickCallPeers.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Quick call",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                quickCallPeers.forEach { peer ->
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { onStartCall(peer.fullName, peer.media) }
+                                            .padding(vertical = 4.dp)
+                                            .testTag("quick_call_${peer.name.lowercase()}")
+                                    ) {
+                                        Box(modifier = Modifier.size(48.dp)) {
+                                            TalqentAvatar(
+                                                initials = peer.initials,
+                                                tone = peer.tone,
+                                                size = 48.dp
                                             )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .align(Alignment.BottomEnd)
+                                                    .clip(CircleShape)
+                                                    .background(g.brand)
+                                                    .border(2.dp, g.canvas, CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (peer.media == "video") Icons.Rounded.Videocam else Icons.Rounded.Call,
+                                                    contentDescription = null,
+                                                    tint = g.onBrand,
+                                                    modifier = Modifier.size(10.dp)
+                                                )
+                                            }
                                         }
+                                        Text(
+                                            text = peer.name,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                    Text(
-                                        text = peer.name,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
                                 }
                             }
                         }
@@ -359,16 +370,28 @@ fun CallsScreen(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                     ) {
                         if (filtered.isEmpty()) {
-                            TalqentEmptyState(
-                                icon = Icons.Rounded.Call,
-                                title = "No calls found",
-                                subtitle = "Try another search or reset your call filter.",
-                                actionLabel = if (searchQuery.isNotBlank() || filter != "all") "Reset filters" else null,
-                                onAction = {
-                                    searchQuery = ""
-                                    filter = "all"
-                                }
-                            )
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                TalqentAnimatedMascot(
+                                    size = 96.dp,
+                                    mood = MascotMood.IDLE,
+                                    showGroundShadow = true,
+                                    enableTapBounce = true,
+                                    contentDescription = "Talqent"
+                                )
+                                TalqentEmptyState(
+                                    icon = Icons.Rounded.Call,
+                                    title = "No calls found",
+                                    subtitle = "Try another search or reset your call filter.",
+                                    actionLabel = if (searchQuery.isNotBlank() || filter != "all") "Reset filters" else null,
+                                    onAction = {
+                                        searchQuery = ""
+                                        filter = "all"
+                                    }
+                                )
+                            }
                         } else {
                             if (todayCalls.isNotEmpty()) {
                                 Text(
@@ -423,7 +446,7 @@ private fun CallHistoryRow(
             initials = call.avatarInitials,
             tone = call.avatarTone,
             size = 44.dp,
-            online = call.peerName.equals("mujhe", ignoreCase = true)
+            online = false
         )
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -612,8 +635,9 @@ fun DialpadScreen(onCallNumber: (String, String) -> Unit, onBack: () -> Unit) {
                     }
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val canDial = number.isNotBlank()
                         Surface(
-                            onClick = { onCallNumber(number.ifBlank { "+91 98204 11209" }, "video") },
+                            onClick = { if (canDial) onCallNumber(number.trim(), "video") },
                             shape = CircleShape,
                             color = g.glassPill,
                             modifier = Modifier
@@ -621,19 +645,19 @@ fun DialpadScreen(onCallNumber: (String, String) -> Unit, onBack: () -> Unit) {
                                 .testTag("dial_video_btn")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = g.brand)
+                                Icon(Icons.Rounded.Videocam, contentDescription = "Video call", tint = if (canDial) g.brand else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                         Surface(
-                            onClick = { onCallNumber(number.ifBlank { "+91 98204 11209" }, "voice") },
+                            onClick = { if (canDial) onCallNumber(number.trim(), "voice") },
                             shape = CircleShape,
-                            color = g.brand,
+                            color = if (canDial) g.brand else g.glassDivider,
                             modifier = Modifier
                                 .size(72.dp)
                                 .testTag("dial_voice_btn")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Call, contentDescription = "Call", tint = g.onBrand, modifier = Modifier.size(30.dp))
+                                Icon(Icons.Rounded.Call, contentDescription = "Call", tint = if (canDial) g.onBrand else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(30.dp))
                             }
                         }
                         IconButton(onClick = { if (number.isNotEmpty()) number = number.dropLast(1) }, modifier = Modifier.size(64.dp)) {
@@ -648,15 +672,21 @@ fun DialpadScreen(onCallNumber: (String, String) -> Unit, onBack: () -> Unit) {
 
 /** Screen 27: Group Call */
 @Composable
-fun GroupCallScreen(roomTitle: String, onLeave: () -> Unit) {
+fun GroupCallScreen(
+    roomTitle: String,
+    localDisplayName: String = "You",
+    onLeave: () -> Unit
+) {
     val g = LocalTalqentGlass.current
     var muted by remember { mutableStateOf(false) }
     var handRaised by remember { mutableStateOf(false) }
+    val localInit = localDisplayName.split(" ")
+        .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+        .take(2)
+        .joinToString("")
+        .ifBlank { "YO" }
     val members = listOf(
-        Triple("You", "AM", "teal"),
-        Triple("Priya Sen", "PS", "graphite"),
-        Triple("Aarav Mehta", "AM", "charcoal"),
-        Triple("mujhe", "M", "silver")
+        Triple(localDisplayName.ifBlank { "You" }, localInit, "teal")
     )
     GlassCanvas {
         Column(
@@ -722,23 +752,11 @@ fun GroupCallScreen(roomTitle: String, onLeave: () -> Unit) {
     }
 }
 
-private data class RecentVideoItem(
-    val title: String,
-    val initials: String,
-    val tone: String,
-    val meta: String
-)
-
-private val recentVideoHistory = listOf(
-    RecentVideoItem("muse", "M", "silver", "Today, 09:30 · 12m 05s"),
-    RecentVideoItem("Aarav Mehta", "AM", "teal", "Yesterday, 19:45 · 24m 10s"),
-    RecentVideoItem("free", "F", "charcoal", "18 Dec · 8m 30s")
-)
-
 /** Screen 55: Talqent — Video (Glass) — exact layout parity */
 @Composable
 fun VideoScreen(
     meetings: List<Meeting>,
+    videoCalls: List<CallLog> = emptyList(),
     onJoinRoom: (String) -> Unit,
     onOpenMeetings: () -> Unit,
     onOpenScheduleMeeting: () -> Unit
@@ -1052,43 +1070,51 @@ fun VideoScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                             )
-                            recentVideoHistory.forEachIndexed { idx, r ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .clickable { onJoinRoom(r.title) }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    TalqentAvatar(r.initials, r.tone, 44.dp)
-                                    Spacer(Modifier.width(14.dp))
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(
-                                            r.title,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            r.meta,
-                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                            if (videoCalls.isEmpty()) {
+                                TalqentEmptyState(
+                                    icon = Icons.Rounded.Videocam,
+                                    title = "No recent video calls",
+                                    subtitle = "Start a new room or video call from a chat to see history here."
+                                )
+                            } else {
+                                videoCalls.forEachIndexed { idx, r ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable { onJoinRoom(r.peerName) }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        TalqentAvatar(r.avatarInitials, r.avatarTone, 44.dp)
+                                        Spacer(Modifier.width(14.dp))
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                r.peerName,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                "${r.timeLabel} · ${r.durationLabel}",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(onClick = { onJoinRoom(r.peerName) }) {
+                                            Icon(
+                                                Icons.Rounded.Videocam,
+                                                contentDescription = "Video call ${r.peerName}",
+                                                tint = g.brand,
+                                                modifier = Modifier.size(21.dp)
+                                            )
+                                        }
                                     }
-                                    IconButton(onClick = { onJoinRoom(r.title) }) {
-                                        Icon(
-                                            Icons.Rounded.Videocam,
-                                            contentDescription = "Video call ${r.title}",
-                                            tint = g.brand,
-                                            modifier = Modifier.size(21.dp)
-                                        )
-                                    }
+                                    if (idx < videoCalls.lastIndex) GlassDivider()
                                 }
-                                if (idx < recentVideoHistory.lastIndex) GlassDivider()
                             }
                         }
                     }
@@ -1116,15 +1142,29 @@ fun MeetingsScreen(
                 }
             }
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(meetings, key = { it.id.ifBlank { it.hashCode().toString() } }) { m ->
-                    GlassPanel {
-                        Text(m.title, style = MaterialTheme.typography.titleMedium)
-                        Text("Host: ${m.hostName} · ${m.scheduleLabel}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(6.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(m.code, style = MonoLabelStyle, color = g.brand)
-                            GlassPill(onClick = { onJoinRoom(m.title) }) {
-                                Text("Enter Room", style = MaterialTheme.typography.labelLarge, color = g.brand)
+                if (meetings.isEmpty()) {
+                    item {
+                        GlassPanel {
+                            TalqentEmptyState(
+                                icon = Icons.Rounded.Videocam,
+                                title = "No scheduled meetings",
+                                subtitle = "Tap + to schedule a calm Talqent room.",
+                                actionLabel = "Schedule room",
+                                onAction = onOpenSchedule
+                            )
+                        }
+                    }
+                } else {
+                    items(meetings, key = { it.id.ifBlank { it.hashCode().toString() } }) { m ->
+                        GlassPanel {
+                            Text(m.title, style = MaterialTheme.typography.titleMedium)
+                            Text("Host: ${m.hostName} · ${m.scheduleLabel}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(6.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(m.code, style = MonoLabelStyle, color = g.brand)
+                                GlassPill(onClick = { onJoinRoom(m.title) }) {
+                                    Text("Enter Room", style = MaterialTheme.typography.labelLarge, color = g.brand)
+                                }
                             }
                         }
                     }

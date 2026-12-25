@@ -14,6 +14,7 @@ private const val WS_TAG = "TalqentWS"
 sealed interface TalqentSocketEvent {
     data class Message(val chatId: String, val text: String, val senderName: String, val senderCode: String, val cid: String, val seq: Long) : TalqentSocketEvent
     data class Typing(val chatId: String, val senderName: String) : TalqentSocketEvent
+    data class Read(val chatId: String, val seq: Long, val reader: String) : TalqentSocketEvent
     data class Notification(val chatId: String, val title: String, val text: String) : TalqentSocketEvent
     data class StateChanged(val connected: Boolean, val scope: String) : TalqentSocketEvent
 }
@@ -71,6 +72,11 @@ class TalqentWebSocketManager(
         ws.send(JSONObject().put("type", "typing").toString())
     }
 
+    fun sendReadReceipt(seq: Long) {
+        val ws = chatSocket ?: return
+        ws.send(JSONObject().put("type", "read").put("seq", seq).toString())
+    }
+
     fun disconnectChat() {
         chatSocket?.close(1000, "Switching chat")
         chatSocket = null
@@ -121,6 +127,12 @@ class TalqentWebSocketManager(
                 val chatId = json.optString("chatId", defaultChatId)
                 val sender = json.optString("fromName", json.optString("name", "Someone"))
                 if (chatId.isNotBlank()) onEvent(TalqentSocketEvent.Typing(chatId, sender))
+            }
+            "read" -> {
+                val chatId = json.optString("chatId", defaultChatId)
+                val seq = json.optLong("seq", json.optLong("read", 0L))
+                val reader = json.optString("from", json.optString("by", ""))
+                if (chatId.isNotBlank()) onEvent(TalqentSocketEvent.Read(chatId, seq, reader))
             }
             "message", "msg", "new_message" -> {
                 val msg = json.optJSONObject("message") ?: json

@@ -87,6 +87,8 @@ import com.example.ui.components.GlassPanel
 import com.example.ui.components.GlassPill
 import com.example.ui.components.GlassRowItem
 import com.example.ui.components.GlassSubHeader
+import com.example.ui.components.MascotMood
+import com.example.ui.components.TalqentAnimatedMascot
 import com.example.ui.navigation.TalqentRoutes
 import com.example.ui.theme.IncomingBubbleShape
 import com.example.ui.theme.LocalTalqentGlass
@@ -129,20 +131,13 @@ fun AiAssistantScreen(
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(g.brand),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = g.onBrand,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                TalqentAnimatedMascot(
+                    size = 44.dp,
+                    mood = if (streamingText != null) MascotMood.THINKING else MascotMood.IDLE,
+                    showGroundShadow = false,
+                    enableTapBounce = true,
+                    contentDescription = "Talqent AI"
+                )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Talqent AI", style = MaterialTheme.typography.titleMedium)
@@ -173,8 +168,8 @@ fun AiAssistantScreen(
                     ) {
                         listOf(
                             "Summarize unread" to "Summarize my unread Talqent chats concisely.",
-                            "Draft reply" to "Draft a polite, warm reply to Aarav Mehta about the dock tokens.",
-                            "Schedule message" to "Suggest a concise reminder message to send to Gdg before 5:30 PM."
+                            "Draft reply" to "Draft a polite, warm reply for my latest conversation.",
+                            "Schedule reminder" to "Suggest a concise check-in message to schedule for later today."
                         ).forEach { (label, prompt) ->
                             GlassPill(onClick = { onSendPrompt(prompt) }, testTag = "ai_chip_${label.lowercase().replace(" ", "_")}") {
                                 Text(label, style = MaterialTheme.typography.labelLarge, color = g.brand)
@@ -314,7 +309,7 @@ fun ToolsScreen(onNavigate: (String) -> Unit, onBack: () -> Unit) {
     val g = LocalTalqentGlass.current
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
-            GlassSubHeader("Tools & Utilities", "All 58 Talqent views", onBack = onBack)
+            GlassSubHeader("Tools & Utilities", "Messaging & account tools", onBack = onBack)
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
                     GlassPanel(contentPadding = PaddingValues(8.dp)) {

@@ -225,14 +225,17 @@ fun ProfileScreen(
                                     }
                                 }
                                 Text(
-                                    text = "${profile.handle} · ${profile.phone.ifBlank { profile.hashCodeId.take(12) }}",
+                                    text = listOfNotNull(
+                                        profile.handle.takeIf { it.isNotBlank() },
+                                        profile.phone.ifBlank { profile.hashCodeId.take(12) }.takeIf { it.isNotBlank() }
+                                    ).joinToString(" · ").ifBlank { "Private hash identity" },
                                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = profile.bio.ifBlank { "Focusing on design" },
+                                    text = profile.bio.ifBlank { "Tap Edit profile to add a bio" },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -364,8 +367,8 @@ fun EditProfileScreen(
                             val initials = name.trim().split(" ").mapNotNull { it.firstOrNull()?.uppercaseChar() }.take(2).joinToString("").ifBlank { "TQ" }
                             onSave(
                                 mapOf(
-                                    "displayName" to name.trim().take(80).ifBlank { "Aarav Mehta" },
-                                    "handle" to handle.trim().take(60).ifBlank { "@talqent" },
+                                    "displayName" to name.trim().take(80).ifBlank { "Talqent User" },
+                                    "handle" to handle.trim().take(60),
                                     "bio" to bio.trim().take(300),
                                     "statusText" to statusText.trim().take(120),
                                     "phone" to phone.trim().take(40),
@@ -574,29 +577,52 @@ fun LinkedDevicesScreen(
 
 /** Screen 58: Wrapped Stats */
 @Composable
-fun WrappedStatsScreen(chatCount: Int, callCount: Int, onBack: () -> Unit) {
+fun WrappedStatsScreen(
+    chatCount: Int,
+    callCount: Int,
+    topThreadTitle: String = "",
+    totalMessagesCount: Int = 0,
+    onBack: () -> Unit
+) {
     val g = LocalTalqentGlass.current
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
-            GlassSubHeader("Wrapped Stats", "Your 2026 calm snapshot", onBack = onBack)
+            GlassSubHeader("Wrapped Stats", "Your activity snapshot", onBack = onBack)
             Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Surface(color = g.brand, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(24.dp)) {
                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = g.onBrand, modifier = Modifier.size(28.dp))
                         Spacer(Modifier.height(10.dp))
-                        Text("You kept things calm.", style = MaterialTheme.typography.headlineMedium, color = g.onBrand)
+                        Text(
+                            if (chatCount == 0 && callCount == 0) "Ready to connect." else "You kept things calm.",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = g.onBrand
+                        )
                         Spacer(Modifier.height(4.dp))
-                        Text("$chatCount active conversations and $callCount voice/video calls saved under your monochrome glass workspace.", style = MaterialTheme.typography.bodyMedium, color = g.onBrand.copy(alpha = 0.82f))
+                        Text(
+                            "$chatCount active conversations and $callCount voice/video calls recorded in your workspace.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = g.onBrand.copy(alpha = 0.82f)
+                        )
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     GlassPanel(modifier = Modifier.weight(1f)) {
-                        Text("Peak Hour", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("10 AM", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold))
+                        Text("Messages", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            totalMessagesCount.toString(),
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold)
+                        )
                     }
                     GlassPanel(modifier = Modifier.weight(1f)) {
                         Text("Top Thread", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Gdg", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold), color = AccentTerracotta)
+                        Text(
+                            topThreadTitle.ifBlank { "—" },
+                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                            color = AccentTerracotta,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

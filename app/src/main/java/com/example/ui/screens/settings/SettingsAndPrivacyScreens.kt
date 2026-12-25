@@ -26,7 +26,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BatteryChargingFull
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Download
@@ -71,12 +74,15 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppPreferences
 import com.example.data.model.BlockedUser
 import com.example.data.model.UserProfile
+import com.example.data.remote.TwoFactorSetup
 import com.example.ui.components.GlassCanvas
 import com.example.ui.components.GlassDivider
 import com.example.ui.components.GlassPanel
@@ -104,7 +110,12 @@ fun SettingsScreen(
     onUpdatePrefs: (Map<String, Any>, String?) -> Unit,
     onNavigate: (String) -> Unit,
     onBack: () -> Unit,
-    profile: UserProfile? = null
+    profile: UserProfile? = null,
+    backendStatusLabel: String? = null,
+    wsConnected: Boolean = false,
+    remoteAgentCode: String? = null,
+    backendVersionName: String? = null,
+    onRefreshBackend: (() -> Unit)? = null
 ) {
     val g = LocalTalqentGlass.current
     var searchOpen by remember { mutableStateOf(false) }
@@ -303,6 +314,53 @@ fun SettingsScreen(
                     }
                 }
 
+                // LIVE BACKEND & SYNC
+                if (q.isEmpty() && (backendStatusLabel != null || onRefreshBackend != null)) {
+                    item {
+                        GlassPanel(cornerRadius = 24.dp, contentPadding = PaddingValues(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        "LIVE CLOUD SYNC",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = g.brand
+                                    )
+                                    Text(
+                                        "chat.coinivo.bond · ${backendStatusLabel ?: "Checking..."}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        buildString {
+                                            append(if (wsConnected) "WebSocket Live" else "WebSocket Standby")
+                                            if (!remoteAgentCode.isNullOrBlank()) append(" · Code: $remoteAgentCode")
+                                            if (!backendVersionName.isNullOrBlank()) append(" · v$backendVersionName")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (onRefreshBackend != null) {
+                                    IconButton(
+                                        onClick = onRefreshBackend,
+                                        modifier = Modifier.testTag("settings_refresh_backend_btn")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Search,
+                                            contentDescription = "Check backend status",
+                                            tint = g.brand
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 item {
                     Box(
                         modifier = Modifier
@@ -311,7 +369,7 @@ fun SettingsScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            "Talqent · v2.4.0",
+                            "Talqent · ${backendVersionName ?: "v2.4.0"}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -353,9 +411,21 @@ fun PrivacyScreen(
 fun PrivacySettingsScreen(
     preferences: AppPreferences,
     onUpdatePrefs: (Map<String, Any>, String) -> Unit,
+    showTwoFactor: Boolean = true,
+    twoFactorEnabled: Boolean = false,
+    twoFactorSetup: TwoFactorSetup? = null,
+    twoFactorBackupCodes: List<String> = emptyList(),
+    twoFactorBusy: Boolean = false,
+    twoFactorError: String? = null,
+    onStartTwoFactorSetup: () -> Unit = {},
+    onConfirmEnableTwoFactor: (String) -> Unit = {},
+    onDisableTwoFactor: (String) -> Unit = {},
+    onClearTwoFactorSecrets: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val g = LocalTalqentGlass.current
+    val clipboard = LocalClipboardManager.current
+    var codeInput by remember { mutableStateOf("") }
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
             GlassSubHeader("Privacy Settings", "Saved instantly on device", onBack = onBack)
@@ -384,6 +454,123 @@ fun PrivacySettingsScreen(
                             val sel = preferences.disappearingTimer == t
                             GlassPill(selected = sel, onClick = { onUpdatePrefs(mapOf("disappearingTimer" to t), "Timer set to $t") }, modifier = Modifier.weight(1f)) {
                                 Text(t, style = MaterialTheme.typography.labelMedium, color = if (sel) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+                }
+                if (showTwoFactor) {
+                    GlassPanel {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Security, contentDescription = null, tint = g.brand)
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Two-Factor Authentication (TOTP)", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    if (twoFactorEnabled) "Enabled · Code required on new logins" else "Protect your login hash with an authenticator app",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (twoFactorError != null) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(twoFactorError, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        when {
+                            twoFactorBackupCodes.isNotEmpty() -> {
+                                Text("Save these 8 backup codes now — shown only once.", style = MaterialTheme.typography.labelMedium, color = g.brand)
+                                Spacer(Modifier.height(6.dp))
+                                val joined = twoFactorBackupCodes.joinToString("\n")
+                                Text(joined, style = MaterialTheme.typography.bodySmall)
+                                Spacer(Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { clipboard.setText(AnnotatedString(joined)) },
+                                        modifier = Modifier.weight(1f).height(48.dp).testTag("copy_backup_codes_button")
+                                    ) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Copy codes")
+                                    }
+                                    Button(
+                                        onClick = onClearTwoFactorSecrets,
+                                        modifier = Modifier.weight(1f).height(48.dp).testTag("done_backup_codes_button")
+                                    ) {
+                                        Text("Done")
+                                    }
+                                }
+                            }
+                            twoFactorSetup != null -> {
+                                Text("Add this secret key in Google Authenticator (shown once):", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(6.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(twoFactorSetup.secret, style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                                    IconButton(
+                                        onClick = { clipboard.setText(AnnotatedString(twoFactorSetup.secret)) },
+                                        modifier = Modifier.testTag("copy_totp_secret_button")
+                                    ) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy secret")
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = codeInput,
+                                    onValueChange = { codeInput = it.filter(Char::isDigit).take(6) },
+                                    label = { Text("6-digit verification code") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().testTag("enable_2fa_code_input")
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            codeInput = ""
+                                            onClearTwoFactorSecrets()
+                                        },
+                                        modifier = Modifier.weight(1f).height(48.dp)
+                                    ) { Text("Cancel") }
+                                    Button(
+                                        onClick = {
+                                            val c = codeInput
+                                            codeInput = ""
+                                            onConfirmEnableTwoFactor(c)
+                                        },
+                                        enabled = !twoFactorBusy && codeInput.length == 6,
+                                        modifier = Modifier.weight(1f).height(48.dp).testTag("enable_2fa_confirm_button")
+                                    ) { Text("Enable 2FA") }
+                                }
+                            }
+                            twoFactorEnabled -> {
+                                OutlinedTextField(
+                                    value = codeInput,
+                                    onValueChange = { codeInput = it.take(32) },
+                                    label = { Text("Authenticator or backup code to disable") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().testTag("disable_2fa_code_input")
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        val c = codeInput
+                                        codeInput = ""
+                                        onDisableTwoFactor(c)
+                                    },
+                                    enabled = !twoFactorBusy && codeInput.length >= 6,
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("disable_2fa_button")
+                                ) {
+                                    Text("Disable 2FA", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                            else -> {
+                                Button(
+                                    onClick = onStartTwoFactorSetup,
+                                    enabled = !twoFactorBusy,
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("setup_2fa_button")
+                                ) {
+                                    Text("Set up 2FA")
+                                }
                             }
                         }
                     }
@@ -758,25 +945,35 @@ fun BackupRestoreScreen(
 
 /** Screen 51: Storage Usage */
 @Composable
-fun StorageUsageScreen(onClearCache: () -> Unit, onBack: () -> Unit) {
+fun StorageUsageScreen(
+    totalBytes: Long = 0L,
+    messageCount: Int = 0,
+    mediaCount: Int = 0,
+    onClearCache: () -> Unit,
+    onBack: () -> Unit
+) {
     val g = LocalTalqentGlass.current
+    val totalKb = (totalBytes / 1024L).coerceAtLeast(0L)
+    val sizeLabel = if (totalKb >= 1024L) "${"%.1f".format(totalKb / 1024f)} MB" else "$totalKb KB"
+    val totalItems = (messageCount + mediaCount).coerceAtLeast(1)
+    val mediaFrac = (mediaCount.toFloat() / totalItems.toFloat()).coerceIn(0.05f, 0.85f)
+    val msgFrac = (1f - mediaFrac).coerceAtLeast(0.15f)
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
-            GlassSubHeader("Storage Usage", "184 MB cached on device", onBack = onBack)
+            GlassSubHeader("Storage Usage", "$sizeLabel stored on device", onBack = onBack)
             Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 GlassPanel {
                     Text("Breakdown", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(12.dp))
                     Canvas(modifier = Modifier.fillMaxWidth().height(20.dp)) {
                         val w = size.width
-                        drawRoundRect(g.brand, Offset.Zero, Size(w * 0.48f, size.height), CornerRadius(12f, 12f))
-                        drawRect(AccentTerracotta, Offset(w * 0.50f, 0f), Size(w * 0.25f, size.height))
-                        drawRect(AccentSage, Offset(w * 0.77f, 0f), Size(w * 0.14f, size.height))
+                        drawRoundRect(g.brand, Offset.Zero, Size(w * msgFrac, size.height), CornerRadius(12f, 12f))
+                        drawRect(AccentTerracotta, Offset((w * msgFrac + 4f).coerceAtMost(w), 0f), Size((w * mediaFrac - 4f).coerceAtLeast(0f), size.height))
                     }
                     Spacer(Modifier.height(12.dp))
-                    Text("• Photos & Media — 88 MB", style = MaterialTheme.typography.bodySmall)
-                    Text("• Voice & Video Notes — 56 MB", style = MaterialTheme.typography.bodySmall)
-                    Text("• Documents & Cache — 40 MB", style = MaterialTheme.typography.bodySmall)
+                    Text("• Messages & History — $messageCount items", style = MaterialTheme.typography.bodySmall)
+                    Text("• Photos, Files & Voice Notes — $mediaCount items", style = MaterialTheme.typography.bodySmall)
+                    Text("• Local Store & Cache — $sizeLabel", style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(16.dp))
                     OutlinedButton(onClick = onClearCache, modifier = Modifier.fillMaxWidth().height(48.dp).testTag("clear_cache_btn"), shape = PillShape) {
                         Text("Clear Temporary Cache", color = g.brand)

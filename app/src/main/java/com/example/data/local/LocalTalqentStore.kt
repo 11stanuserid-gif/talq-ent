@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import android.content.Context
+import android.os.Build
 import com.example.data.model.AdminLogEntry
 import com.example.data.model.AiMessage
 import com.example.data.model.AppPreferences
@@ -16,7 +17,6 @@ import com.example.data.model.Meeting
 import com.example.data.model.ScheduledMessage
 import com.example.data.model.StatusPost
 import com.example.data.model.UserProfile
-import com.example.data.sample.SeedData
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -27,8 +27,8 @@ import java.util.UUID
 private const val PREFS_NAME = "talqent_local_hash_store"
 private const val KEY_ACCOUNTS = "hash_accounts"
 private const val KEY_ACTIVE_HASH = "active_hash_id"
-private const val KEY_SEED_VERSION = "talqent_seed_version"
-private const val CURRENT_SEED_VERSION = 4
+private const val KEY_MOCK_PURGED = "mock_data_purged_v1"
+private const val LEGACY_DEMO_HASH = "TQ-8F3A-91C2-E4B7"
 
 data class AccountSnapshot(
     val profile: UserProfile,
@@ -47,8 +47,28 @@ data class AccountSnapshot(
     val aiMessages: List<AiMessage>
 )
 
-class LocalTalqentStore(context: Context) {
+class LocalTalqentStore(private val context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    init {
+        purgeLegacyDemoIfNeeded()
+    }
+
+    private fun purgeLegacyDemoIfNeeded() {
+        if (prefs.getBoolean(KEY_MOCK_PURGED, false)) return
+        val accounts = listAccounts()
+        val filtered = accounts.filterNot { it.hashId.equals(LEGACY_DEMO_HASH, ignoreCase = true) }
+        if (filtered.size != accounts.size) {
+            saveAccounts(filtered)
+        }
+        prefs.edit().apply {
+            remove("data_$LEGACY_DEMO_HASH")
+            if (getActiveHashId().equals(LEGACY_DEMO_HASH, ignoreCase = true)) {
+                remove(KEY_ACTIVE_HASH)
+            }
+            putBoolean(KEY_MOCK_PURGED, true)
+        }.apply()
+    }
 
     fun generateHashId(): String {
         val chars = "ABCDEF0123456789"
@@ -73,7 +93,7 @@ class LocalTalqentStore(context: Context) {
                 HashAccount(
                     hashId = o.optString("hashId"),
                     displayName = o.optString("displayName", "Talqent User"),
-                    handle = o.optString("handle", "@talqent"),
+                    handle = o.optString("handle", ""),
                     createdAtMs = o.optLong("createdAtMs", 0L)
                 )
             }
@@ -100,12 +120,13 @@ class LocalTalqentStore(context: Context) {
             setActiveHashId(existing.hashId)
             return existing
         }
-        val cleanName = displayName.trim().take(60).ifBlank { "Aarav Mehta" }
-        val handle = "@" + cleanName.lowercase(Locale.US).replace(Regex("[^a-z0-9]"), "").take(20).ifBlank { "talqent" }
+        val cleanName = displayName.trim().take(60).ifBlank { "Talqent User" }
+        val handleSlug = cleanName.lowercase(Locale.US).replace(Regex("[^a-z0-9_]"), "").take(20)
+        val handle = if (handleSlug.isNotBlank()) "@$handleSlug" else ""
         val account = HashAccount(cleanHash, cleanName, handle, System.currentTimeMillis())
         saveAccounts(listAccounts() + account)
-        val seeded = buildSeedSnapshot(account)
-        saveAccountSnapshot(cleanHash, seeded)
+        val initial = buildInitialSnapshot(account)
+        saveAccountSnapshot(cleanHash, initial)
         setActiveHashId(cleanHash)
         return account
     }
@@ -122,69 +143,29 @@ class LocalTalqentStore(context: Context) {
         }
     }
 
-    fun ensureDemoAccount(): HashAccount {
-        val current = listAccounts()
-        if (current.isNotEmpty()) return current.first()
-        val demo = HashAccount("TQ-8F3A-91C2-E4B7", "Aarav Mehta", "@aarav", System.currentTimeMillis())
-        saveAccounts(listOf(demo))
-        saveAccountSnapshot(demo.hashId, buildSeedSnapshot(demo))
-        return demo
-    }
-
     fun loadAccountSnapshot(hashId: String): AccountSnapshot {
         val key = "data_${hashId.uppercase(Locale.US)}"
         val raw = prefs.getString(key, null)
         if (raw.isNullOrBlank()) {
             val acc = listAccounts().firstOrNull { it.hashId.equals(hashId, true) }
-                ?: HashAccount(hashId, "Aarav Mehta", "@aarav")
-            val seeded = buildSeedSnapshot(acc)
-            saveAccountSnapshot(hashId, seeded)
-            prefs.edit().putInt(KEY_SEED_VERSION, CURRENT_SEED_VERSION).apply()
-            return seeded
+                ?: HashAccount(hashId, "Talqent User", "")
+            val initial = buildInitialSnapshot(acc)
+            saveAccountSnapshot(hashId, initial)
+            return initial
         }
-        val decoded = runCatching { decodeSnapshot(JSONObject(raw)) }.getOrElse {
+        return runCatching { decodeSnapshot(JSONObject(raw)) }.getOrElse {
             val acc = listAccounts().firstOrNull { it.hashId.equals(hashId, true) }
-                ?: HashAccount(hashId, "Aarav Mehta", "@aarav")
-            val seeded = buildSeedSnapshot(acc)
-            saveAccountSnapshot(hashId, seeded)
-            prefs.edit().putInt(KEY_SEED_VERSION, CURRENT_SEED_VERSION).apply()
-            return seeded
+                ?: HashAccount(hashId, "Talqent User", "")
+            val initial = buildInitialSnapshot(acc)
+            saveAccountSnapshot(hashId, initial)
+            initial
         }
-        // One-time refresh of untouched demo seed metadata to exact HTML layout rows
-        val storedVersion = prefs.getInt(KEY_SEED_VERSION, 1)
-        if (storedVersion < CURRENT_SEED_VERSION) {
-            val seedById = SeedData.conversations.associateBy { it.id }
-            val refreshedConvs = decoded.conversations.mapIndexed { idx, conv ->
-                val s = seedById[conv.id]
-                if (s != null) {
-                    conv.copy(
-                        title = s.title,
-                        lastMessage = s.lastMessage,
-                        lastTimeLabel = s.lastTimeLabel,
-                        unreadCount = s.unreadCount,
-                        avatarTone = s.avatarTone,
-                        online = s.online,
-                        pinned = s.pinned,
-                        archived = s.archived,
-                        hidden = s.hidden,
-                        draftText = s.draftText,
-                        updatedAtMs = System.currentTimeMillis() - idx * 60_000L
-                    )
-                } else conv
-            }
-            val updated = decoded.copy(conversations = refreshedConvs)
-            saveAccountSnapshot(hashId, updated)
-            prefs.edit().putInt(KEY_SEED_VERSION, CURRENT_SEED_VERSION).apply()
-            return updated
-        }
-        return decoded
     }
 
     fun saveAccountSnapshot(hashId: String, snap: AccountSnapshot) {
         val key = "data_${hashId.uppercase(Locale.US)}"
         prefs.edit().putString(key, encodeSnapshot(snap).toString()).apply()
 
-        // Keep account summary synced with edited displayName/handle
         val updated = listAccounts().map { acc ->
             if (acc.hashId.equals(hashId, true)) {
                 acc.copy(displayName = snap.profile.displayName, handle = snap.profile.handle)
@@ -213,99 +194,85 @@ class LocalTalqentStore(context: Context) {
         return true
     }
 
-    private fun buildSeedSnapshot(account: HashAccount): AccountSnapshot {
+    fun estimateSnapshotBytes(hashId: String): Long {
+        val key = "data_${hashId.uppercase(Locale.US)}"
+        val rawSize = prefs.getString(key, null)?.toByteArray(Charsets.UTF_8)?.size?.toLong() ?: 0L
+        val cacheSize = computeDirBytes(context.cacheDir)
+        return rawSize + cacheSize
+    }
+
+    fun clearAppCacheBytes(): Long {
+        val cacheDir = context.cacheDir
+        val before = computeDirBytes(cacheDir)
+        cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        return before
+    }
+
+    private fun computeDirBytes(dir: java.io.File?): Long {
+        if (dir == null || !dir.exists()) return 0L
+        var total = 0L
+        dir.listFiles()?.forEach { file ->
+            total += if (file.isDirectory) computeDirBytes(file) else file.length()
+        }
+        return total
+    }
+
+    private fun buildInitialSnapshot(account: HashAccount): AccountSnapshot {
         val initials = account.displayName.split(" ")
             .mapNotNull { it.firstOrNull()?.uppercaseChar() }
             .take(2)
             .joinToString("")
             .ifBlank { "TQ" }
 
-        val convs = SeedData.conversations.mapIndexed { idx, c ->
-            Conversation(
-                id = c.id,
-                title = c.title,
-                subtitle = c.subtitle,
-                lastMessage = c.lastMessage,
-                lastTimeLabel = c.lastTimeLabel,
-                unreadCount = c.unreadCount,
-                avatarInitials = c.avatarInitials,
-                avatarTone = c.avatarTone,
-                kind = c.kind,
-                online = c.online,
-                pinned = c.pinned,
-                archived = c.archived,
-                hidden = c.hidden,
-                muted = c.muted,
-                memberCount = c.memberCount,
-                draftText = c.draftText,
-                updatedAtMs = System.currentTimeMillis() - idx * 60_000L
-            )
-        }
-        val msgMap = SeedData.conversations.associate { c ->
-            c.id to c.messages.mapIndexed { idx, m ->
-                ChatMessage(
-                    id = m.id,
-                    conversationId = c.id,
-                    senderName = m.senderName,
-                    text = m.text,
-                    timeLabel = m.timeLabel,
-                    outgoing = m.outgoing,
-                    status = m.status,
-                    kind = m.kind,
-                    durationLabel = m.durationLabel,
-                    starred = m.starred,
-                    reaction = m.reaction,
-                    replyToText = m.replyToText,
-                    createdAtMs = System.currentTimeMillis() - (20 - idx) * 60_000L
-                )
-            }
-        }
+        val deviceLabel = listOf(Build.MANUFACTURER, Build.MODEL)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" ")
+            .ifBlank { "Android Device" }
+
         return AccountSnapshot(
             profile = UserProfile(
                 id = account.hashId,
                 displayName = account.displayName,
                 handle = account.handle,
-                bio = "Calm native messaging secured by your private Talqent hash.",
-                statusText = "Available · Quiet hours active",
+                bio = "",
+                statusText = "Available",
                 avatarInitials = initials,
                 frameStyle = "obsidian_ring",
-                phone = "+91 98204 11209",
+                phone = "",
                 recoveryEmail = "",
                 email = "",
                 hashCodeId = account.hashId,
-                seeded = true
+                seeded = false
             ),
-            preferences = AppPreferences(themeMode = "light", accentId = "obsidian", fontScale = "normal", wallpaperId = "white"),
-            conversations = convs,
-            messagesByConv = msgMap,
-            scheduled = SeedData.scheduledSeed.map { ScheduledMessage(it[0], it[1], it[2], it[3], it[4], it[5]) },
-            calls = SeedData.callLogs.map { (id, peer, info) ->
-                CallLog(
-                    id = id,
-                    peerName = peer,
-                    avatarInitials = peer.take(2).uppercase(Locale.US),
-                    avatarTone = if (info.first == "missed") "terracotta" else "teal",
-                    direction = info.first,
-                    mediaType = info.second,
-                    timeLabel = info.third.substringBefore(" · "),
-                    durationLabel = info.third.substringAfter(" · ", "")
+            preferences = AppPreferences(
+                themeMode = "light",
+                accentId = "obsidian",
+                fontScale = "normal",
+                wallpaperId = "white"
+            ),
+            conversations = emptyList(),
+            messagesByConv = emptyMap(),
+            scheduled = emptyList(),
+            calls = emptyList(),
+            meetings = emptyList(),
+            statuses = emptyList(),
+            broadcasts = emptyList(),
+            blocked = emptyList(),
+            devices = listOf(
+                LinkedDevice(
+                    id = "dev_current",
+                    name = deviceLabel,
+                    platform = "Android ${Build.VERSION.RELEASE}",
+                    location = "This device",
+                    lastActiveLabel = "Active now",
+                    currentDevice = true
                 )
-            },
-            meetings = SeedData.meetings.map { Meeting(it[0], it[1], it[2], it[3], it[4], it[6].toLongOrNull() ?: 4L, it[5], "Native Talqent room ready.") },
-            statuses = SeedData.statuses.map { StatusPost(it[0], it[1], it[2], it[3], it[4], it[5], it[6], it[7] == "true", it[8] == "true") },
-            broadcasts = SeedData.broadcasts.map { (id, name, pair) -> BroadcastList(id, name, pair.first, pair.second, "Today") },
-            blocked = SeedData.blockedUsers.map { BlockedUser(it[0], it[1], it[2], it[3], it[4]) },
-            devices = SeedData.devices.map { LinkedDevice(it[0], it[1], it[2], it[3], it[4], it[5] == "true") },
-            joinRequests = SeedData.joinRequests.map { JoinRequest(it[0], it[1], it[2], it[3], it[4], it[5]) },
-            adminLogs = SeedData.adminLogs.map { AdminLogEntry(it[0], it[1], it[2], it[3], it[4], it[5]) },
-            aiMessages = listOf(
-                AiMessage(
-                    id = "ai_welcome",
-                    role = "model",
-                    text = "Hello! I'm Talqent AI. Ask me to summarize your unread chats, draft a calm reply, or plan a scheduled message.",
-                    timeLabel = "Now"
-                )
-            )
+            ),
+            joinRequests = emptyList(),
+            adminLogs = emptyList(),
+            aiMessages = emptyList()
         )
     }
 
@@ -394,14 +361,20 @@ class LocalTalqentStore(context: Context) {
 
         return AccountSnapshot(
             profile = UserProfile(
-                id = p.optString("id"), displayName = p.optString("displayName", "Aarav Mehta"),
-                handle = p.optString("handle", "@aarav"), bio = p.optString("bio"),
-                statusText = p.optString("statusText"), avatarInitials = p.optString("avatarInitials", "AM"),
-                frameStyle = p.optString("frameStyle", "teal_ring"), phone = p.optString("phone"),
-                recoveryEmail = p.optString("recoveryEmail"), hashCodeId = p.optString("hashCodeId"), seeded = true
+                id = p.optString("id"),
+                displayName = p.optString("displayName", "Talqent User"),
+                handle = p.optString("handle", ""),
+                bio = p.optString("bio"),
+                statusText = p.optString("statusText", "Available"),
+                avatarInitials = p.optString("avatarInitials", "TQ"),
+                frameStyle = p.optString("frameStyle", "obsidian_ring"),
+                phone = p.optString("phone"),
+                recoveryEmail = p.optString("recoveryEmail"),
+                hashCodeId = p.optString("hashCodeId"),
+                seeded = false
             ),
             preferences = AppPreferences(
-                themeMode = pr.optString("themeMode", "light"), accentId = pr.optString("accentId", "teal"),
+                themeMode = pr.optString("themeMode", "light"), accentId = pr.optString("accentId", "obsidian"),
                 fontScale = pr.optString("fontScale", "normal"), wallpaperId = pr.optString("wallpaperId", "white"),
                 appLockEnabled = pr.optBoolean("appLockEnabled"), appLockPinHash = pr.optString("appLockPinHash"),
                 biometricEnabled = pr.optBoolean("biometricEnabled"), readReceipts = pr.optBoolean("readReceipts", true),

@@ -5,6 +5,7 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -81,6 +82,65 @@ data class RemoteMessage(
     val timeLabel: String,
     val createdAtMs: Long,
     val cid: String = ""
+)
+
+data class RemoteReadReceipt(
+    val ok: Boolean,
+    val read: Long,
+    val unread: Long
+)
+
+data class UploadedFileResult(
+    val fileId: String,
+    val url: String,
+    val fileName: String,
+    val fileSize: Long,
+    val mime: String,
+    val kind: String
+)
+
+data class RemoteBroadcastResult(
+    val sent: Int,
+    val results: JSONArray
+)
+
+data class RemoteMeeting(
+    val id: String,
+    val title: String,
+    val meetAt: String,
+    val hostName: String,
+    val code: String,
+    val status: String
+)
+
+sealed class LoginApiResult {
+    data class Ok(val agent: RemoteAgent, val requestId: String? = null) : LoginApiResult()
+    data class TwoFactorRequired(val requestId: String? = null) : LoginApiResult()
+    data class Err(val message: String, val code: Int = -1, val requestId: String? = null) : LoginApiResult()
+}
+
+data class TwoFactorStatus(
+    val twoFactorEnabled: Boolean
+)
+
+data class TwoFactorSetup(
+    val secret: String,
+    val otpauthUrl: String
+)
+
+data class TwoFactorEnableResult(
+    val twoFactorEnabled: Boolean,
+    val backupCodes: List<String>
+)
+
+data class FeatureFlags(
+    val calls: Boolean = true,
+    val status: Boolean = true,
+    val broadcasts: Boolean = true,
+    val meetings: Boolean = true,
+    val upload: Boolean = true,
+    val twoFactor: Boolean = true,
+    val newUi: Boolean = false
 )
 
 /**
@@ -181,9 +241,16 @@ class TalqentApiClient(
     suspend fun getChatMessages(
         hash: String,
         chatId: String,
-        myAgentCode: String = ""
-    ): ApiResult<List<RemoteMessage>> =
-        executeGet("/api/chat?id=${Uri.encode(chatId)}", hash = hash) { json ->
+        myAgentCode: String = "",
+        limit: Int? = null,
+        beforeSeq: Long? = null
+    ): ApiResult<List<RemoteMessage>> {
+        val query = buildString {
+            append("/api/chat?id=").append(Uri.encode(chatId))
+            if (limit != null && limit > 0) append("&limit=").append(limit)
+            if (beforeSeq != null && beforeSeq > 0L) append("&before=").append(beforeSeq)
+        }
+        return executeGet(query, hash = hash) { json ->
             val arr = json.optJSONArray("messages") ?: json.optJSONArray("msgs") ?: JSONArray()
             buildList {
                 for (i in 0 until arr.length()) {
@@ -209,6 +276,69 @@ class TalqentApiClient(
                 }
             }
         }
+    }
+
+    /** `POST /api/chat/read {hash, chatId, seq?}` → unread reset + WS `read` event. */
+    suspend fun markChatRead(
+        hash: String,
+        chatId: String,
+        seq: Long? = null
+    ): ApiResult<RemoteReadReceipt> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+        if (seq != null && seq > 0L) body.put("seq", seq)
+        return executePost("/api/chat/read", body) { json ->
+            RemoteReadReceipt(
+                ok = json.optBoolean("ok", true),
+                read = json.optLong("read", 0L),
+                unread = json.optLong("unread", 0L)
+            )
+        }
+    }
+
+    /** `POST /api/msg/edit` alias for message editing. */
+    suspend fun editMessageRemote(
+        hash: String,
+        chatId: String,
+        seq: Long,
+        text: String
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("seq", seq)
+            .put("text", text.trim())
+        return executePost("/api/msg/edit", body) { it }
+    }
+
+    /** `POST /api/msg/delete` alias for message deletion. */
+    suspend fun deleteMessageRemote(
+        hash: String,
+        chatId: String,
+        seq: Long
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("seq", seq)
+        return executePost("/api/msg/delete", body) { it }
+    }
+
+    /** `POST /api/msg/react` alias for message reactions. */
+    suspend fun reactMessageRemote(
+        hash: String,
+        chatId: String,
+        seq: Long,
+        reaction: String
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("seq", seq)
+            .put("reaction", reaction)
+        return executePost("/api/msg/react", body) { it }
+    }
 
     suspend fun sendMessage(
         hash: String,
@@ -283,17 +413,507 @@ class TalqentApiClient(
         return executePost("/api/chat/rename", body) { it }
     }
 
+    suspend fun sendFileMessage(
+        hash: String,
+        chatId: String,
+        text: String,
+        fileDataUrl: String,
+        fileName: String,
+        fileSize: Long,
+        cid: String
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("text", text)
+            .put("file", fileDataUrl)
+            .put("fileName", fileName)
+            .put("fileSize", fileSize)
+            .put("cid", cid)
+        return executePost("/api/send", body) { it }
+    }
+
     suspend fun getDevices(hash: String): ApiResult<JSONObject> =
         executeGet("/api/devices", hash = hash) { it }
 
+    suspend fun registerDevice(
+        hash: String,
+        deviceName: String,
+        platform: String = "Android",
+        pubkey: String = ""
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("name", deviceName)
+            .put("platform", platform)
+        if (pubkey.isNotBlank()) body.put("pubkey", pubkey)
+        return executePost("/api/devices", body) { it }
+    }
+
     suspend fun getBlocks(hash: String): ApiResult<JSONObject> =
         executeGet("/api/blocks", hash = hash) { it }
+
+    suspend fun blockUser(hash: String, targetCode: String, blocked: Boolean): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("agentCode", targetCode.trim())
+            .put("target", targetCode.trim())
+            .put("block", blocked)
+        return executePost("/api/block", body) { it }
+    }
+
+    suspend fun updatePrivacy(
+        hash: String,
+        readReceipts: Boolean,
+        typingIndicators: Boolean,
+        lastSeen: String
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("readReceipts", readReceipts)
+            .put("typing", typingIndicators)
+            .put("lastSeen", lastSeen)
+        return executePost("/api/privacy", body) { it }
+    }
+
+    suspend fun reportTarget(hash: String, chatId: String, reason: String): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("reason", reason.trim())
+        return executePost("/api/report", body) { it }
+    }
+
+    suspend fun createPoll(
+        hash: String,
+        chatId: String,
+        question: String,
+        options: List<String>
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("question", question.trim())
+            .put("options", JSONArray(options))
+        return executePost("/api/poll", body) { it }
+    }
+
+    suspend fun listPolls(hash: String, chatId: String): ApiResult<JSONObject> =
+        executeGet("/api/polls?chatId=${Uri.encode(chatId)}", hash = hash) { it }
+
+    suspend fun votePoll(hash: String, pollId: String, optionIndex: Int): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("pollId", pollId)
+            .put("option", optionIndex)
+        return executePost("/api/poll/vote", body) { it }
+    }
+
+    suspend fun postThreadReply(
+        hash: String,
+        chatId: String,
+        seq: Long,
+        text: String
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("seq", seq)
+            .put("text", text.trim())
+        return executePost("/api/thread", body) { it }
+    }
+
+    suspend fun addChatMember(hash: String, chatId: String, agentCode: String): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("agentCode", agentCode.trim())
+        return executePost("/api/chat/add", body) { it }
+    }
+
+    suspend fun updateChatAbout(hash: String, chatId: String, about: String): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("about", about.trim())
+        return executePost("/api/chat/about", body) { it }
+    }
+
+    suspend fun setSlowMode(hash: String, chatId: String, seconds: Int): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("seconds", seconds)
+        return executePost("/api/chat/slow", body) { it }
+    }
+
+    suspend fun approveJoin(
+        hash: String,
+        chatId: String,
+        agentCode: String,
+        approve: Boolean
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("agentCode", agentCode)
+            .put("approve", approve)
+        return executePost("/api/chat/approve", body) { it }
+    }
+
+    suspend fun updateChatAvatar(hash: String, chatId: String, dataUrl: String): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("avatar", dataUrl)
+        return executePost("/api/chat/avatar", body) { it }
+    }
 
     suspend fun registerPubKey(hash: String, pubkeyBase64Url: String): ApiResult<JSONObject> {
         val body = JSONObject()
             .put("hash", hash.trim())
             .put("pubkey", pubkeyBase64Url)
         return executePost("/api/pubkey", body) { it }
+    }
+
+    /**
+     * `POST /api/upload` multipart (max 8 MB) → `{fileId, url, fileName, fileSize, mime, kind}`.
+     * Follow up with [sendUploadedFileMessage] to avoid sending base64 twice.
+     */
+    suspend fun uploadFile(
+        hash: String,
+        chatId: String,
+        fileBytes: ByteArray,
+        fileName: String,
+        mimeType: String = "application/octet-stream",
+        kind: String? = null,
+        durationSec: Int? = null
+    ): ApiResult<UploadedFileResult> {
+        val mediaType = mimeType.ifBlank { "application/octet-stream" }.toMediaType()
+        val multipart = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("hash", hash.trim())
+            .addFormDataPart("chatId", chatId)
+            .addFormDataPart("file", fileName, fileBytes.toRequestBody(mediaType))
+        if (!kind.isNullOrBlank()) multipart.addFormDataPart("kind", kind)
+        if (durationSec != null && durationSec > 0) multipart.addFormDataPart("duration", durationSec.toString())
+        return executeMultipartPost("/api/upload", multipart.build()) { json ->
+            UploadedFileResult(
+                fileId = json.optString("fileId", ""),
+                url = json.optString("url", ""),
+                fileName = json.optString("fileName", fileName),
+                fileSize = json.optLong("fileSize", fileBytes.size.toLong()),
+                mime = json.optString("mime", mimeType),
+                kind = json.optString("kind", kind.orEmpty())
+            )
+        }
+    }
+
+    /** Sends an already-uploaded file via `POST /api/send` using `fileId` (no base64 resend). */
+    suspend fun sendUploadedFileMessage(
+        hash: String,
+        chatId: String,
+        fileId: String,
+        fileName: String,
+        fileSize: Long,
+        text: String = "",
+        cid: String
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("text", text)
+            .put("fileId", fileId)
+            .put("fileName", fileName)
+            .put("fileSize", fileSize)
+            .put("cid", cid)
+        return executePost("/api/send", body) { it }
+    }
+
+    /** `POST /api/broadcasts {hash, chatIds[≤50], text, cid?}` → `{sent, results[]}`. */
+    suspend fun sendBroadcast(
+        hash: String,
+        chatIds: List<String>,
+        text: String,
+        cid: String? = null
+    ): ApiResult<RemoteBroadcastResult> {
+        val limited = chatIds.filter { it.isNotBlank() }.take(50)
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatIds", JSONArray(limited))
+            .put("text", text.trim())
+        if (!cid.isNullOrBlank()) body.put("cid", cid)
+        return executePost("/api/broadcasts", body) { json ->
+            RemoteBroadcastResult(
+                sent = json.optInt("sent", 0),
+                results = json.optJSONArray("results") ?: JSONArray()
+            )
+        }
+    }
+
+    /** `GET /api/meetings` (authenticated via `x-tq-hash`). */
+    suspend fun getMeetings(hash: String): ApiResult<List<RemoteMeeting>> =
+        executeGet("/api/meetings", hash = hash) { json ->
+            val arr = json.optJSONArray("meetings") ?: json.optJSONArray("items") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").ifBlank { "mtg_$i" }
+                    add(
+                        RemoteMeeting(
+                            id = id,
+                            title = obj.optString("title", "Meeting"),
+                            meetAt = obj.optString("meetAt", obj.optString("schedule", "")),
+                            hostName = obj.optString("hostName", obj.optString("host", "")),
+                            code = obj.optString("code", ""),
+                            status = obj.optString("status", "upcoming")
+                        )
+                    )
+                }
+            }
+        }
+
+    /** `POST /api/meetings {hash, title, meetAt, memberCodes?}`. */
+    suspend fun createMeeting(
+        hash: String,
+        title: String,
+        meetAt: String,
+        memberCodes: List<String> = emptyList()
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("title", title.trim())
+            .put("meetAt", meetAt.trim())
+        if (memberCodes.isNotEmpty()) body.put("memberCodes", JSONArray(memberCodes))
+        return executePost("/api/meetings", body) { it }
+    }
+
+    /** `DELETE /api/devices/<deviceId>` (uses `x-tq-hash`), with fallback `POST /api/devices/delete`. */
+    suspend fun deleteDevice(hash: String, deviceId: String): ApiResult<JSONObject> {
+        val encoded = Uri.encode(deviceId.trim())
+        val deleteRes = executeDelete("/api/devices/$encoded", hash = hash) { it }
+        if (deleteRes is ApiResult.Ok) return deleteRes
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("deviceId", deviceId.trim())
+        return executePost("/api/devices/delete", body) { it }
+    }
+
+    /** `POST /api/logout {hash, deviceId?}` — unlinks this device without rotating the hash. */
+    suspend fun logoutDevice(hash: String, deviceId: String? = null): ApiResult<JSONObject> {
+        val body = JSONObject().put("hash", hash.trim())
+        if (!deviceId.isNullOrBlank()) body.put("deviceId", deviceId.trim())
+        return executePost("/api/logout", body) { it }
+    }
+
+    /** `POST /api/devices/revoke-all` — signs out every linked device. */
+    suspend fun revokeAllDevices(hash: String): ApiResult<JSONObject> {
+        val body = JSONObject().put("hash", hash.trim())
+        return executePost("/api/devices/revoke-all", body) { it }
+    }
+
+    /** `POST /api/hash/rotate` — alias of `/api/rotate-hash`. */
+    suspend fun rotateHashRemote(hash: String): ApiResult<JSONObject> {
+        val body = JSONObject().put("hash", hash.trim())
+        return executePost("/api/hash/rotate", body) { it }
+    }
+
+    /** `GET /api/search?q=` (authenticated via `x-tq-hash`). */
+    suspend fun searchMessages(hash: String, query: String): ApiResult<JSONObject> =
+        executeGet("/api/search?q=${Uri.encode(query.trim())}", hash = hash) { it }
+
+    /** `GET /api/status` — alias of `/api/statuses`. */
+    suspend fun getStatuses(hash: String): ApiResult<JSONObject> =
+        executeGet("/api/status", hash = hash) { it }
+
+    /** `GET /api/scheduled` — alias of `/api/schedule`. */
+    suspend fun getScheduled(hash: String): ApiResult<JSONObject> =
+        executeGet("/api/scheduled", hash = hash) { it }
+
+    /** `POST /api/scheduled` — schedule a message on the backend. */
+    suspend fun scheduleMessageRemote(
+        hash: String,
+        chatId: String,
+        text: String,
+        sendAt: String
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("text", text.trim())
+            .put("sendAt", sendAt)
+        return executePost("/api/scheduled", body) { it }
+    }
+
+    /** `GET /api/channels/discover` — alias of `/api/discover`. */
+    suspend fun discoverChannels(hash: String): ApiResult<JSONObject> =
+        executeGet("/api/channels/discover", hash = hash) { it }
+
+    /** `GET /api/chat/requests` — alias of `/api/join-requests`. */
+    suspend fun getJoinRequests(hash: String, chatId: String? = null): ApiResult<JSONObject> {
+        val path = if (chatId.isNullOrBlank()) "/api/chat/requests" else "/api/chat/requests?chatId=${Uri.encode(chatId)}"
+        return executeGet(path, hash = hash) { it }
+    }
+
+    /** `GET /api/chat/logs` — alias of `/api/chat/adminlog`. */
+    suspend fun getAdminLogs(hash: String, chatId: String): ApiResult<JSONObject> =
+        executeGet("/api/chat/logs?chatId=${Uri.encode(chatId)}", hash = hash) { it }
+
+    /** `GET /api/calls/history` — alias of `/api/calls`. */
+    suspend fun getCallHistory(hash: String): ApiResult<JSONObject> =
+        executeGet("/api/calls/history", hash = hash) { it }
+
+    /** `POST /api/calls/start` — alias of `/api/call/signal`. */
+    suspend fun startCallRemote(
+        hash: String,
+        chatId: String,
+        mediaType: String = "audio"
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("type", mediaType)
+        return executePost("/api/calls/start", body) { it }
+    }
+
+    /** `POST /api/calls/signal` — WebRTC/call signaling alias. */
+    suspend fun sendCallSignalRemote(
+        hash: String,
+        callId: String,
+        signal: JSONObject
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("callId", callId)
+            .put("signal", signal)
+        return executePost("/api/calls/signal", body) { it }
+    }
+
+    /**
+     * `POST /api/login` with optional 2FA code (`totpCode` or single-use `backupCode`).
+     * Detects HTTP 401 `{ "twoFactorRequired": true }` cleanly so the UI can prompt for a code.
+     */
+    suspend fun loginWith2fa(
+        hash: String,
+        totpCode: String? = null,
+        backupCode: String? = null
+    ): LoginApiResult = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject().put("hash", hash.trim())
+            val cleanTotp = totpCode?.trim().orEmpty()
+            val cleanBackup = backupCode?.trim().orEmpty()
+            if (cleanTotp.isNotEmpty()) body.put("totpCode", cleanTotp)
+            else if (cleanBackup.isNotEmpty()) body.put("backupCode", cleanBackup)
+
+            val req = Request.Builder()
+                .url("${TalqentBackendConfig.BASE_URL}/api/login")
+                .post(body.toString().toRequestBody(jsonMedia))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val reqId = resp.header("x-request-id")
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { if (raw.isBlank()) JSONObject() else JSONObject(raw) }
+                    .getOrDefault(JSONObject())
+                if (resp.code == 401 && json.optBoolean("twoFactorRequired", false)) {
+                    return@withContext LoginApiResult.TwoFactorRequired(reqId)
+                }
+                if (!resp.isSuccessful) {
+                    val errText = json.optString("error").ifBlank { "HTTP ${resp.code}" }
+                    return@withContext LoginApiResult.Err(errText, resp.code, reqId)
+                }
+                val agentObj = json.optJSONObject("agent") ?: json
+                LoginApiResult.Ok(
+                    agent = RemoteAgent(
+                        code = agentObj.optString("code", ""),
+                        name = agentObj.optString("name", "Talqent User"),
+                        username = agentObj.optString("username", "")
+                    ),
+                    requestId = reqId
+                )
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "POST /api/login failed: ${t.message}")
+            LoginApiResult.Err(t.message ?: "Network error")
+        }
+    }
+
+    /** `GET /api/2fa/status` (auth via `x-tq-hash` header). */
+    suspend fun getTwoFactorStatus(hash: String): ApiResult<TwoFactorStatus> =
+        executeGet("/api/2fa/status", hash = hash) { json ->
+            TwoFactorStatus(twoFactorEnabled = json.optBoolean("twoFactorEnabled", false))
+        }
+
+    /** `POST /api/2fa/setup` -> returns one-time TOTP secret + otpauthUrl. */
+    suspend fun setupTwoFactor(hash: String): ApiResult<TwoFactorSetup> {
+        val body = JSONObject().put("hash", hash.trim())
+        return executePost("/api/2fa/setup", body) { json ->
+            TwoFactorSetup(
+                secret = json.optString("secret", ""),
+                otpauthUrl = json.optString("otpauthUrl", "")
+            )
+        }
+    }
+
+    /** `POST /api/2fa/enable` -> verifies 6-digit code and returns 8 one-time backup codes. */
+    suspend fun enableTwoFactor(hash: String, code: String): ApiResult<TwoFactorEnableResult> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("code", code.trim())
+        return executePost("/api/2fa/enable", body) { json ->
+            val arr = json.optJSONArray("backupCodes") ?: JSONArray()
+            val codes = buildList {
+                for (i in 0 until arr.length()) {
+                    val c = arr.optString(i, "")
+                    if (c.isNotBlank()) add(c)
+                }
+            }
+            TwoFactorEnableResult(
+                twoFactorEnabled = json.optBoolean("twoFactorEnabled", true),
+                backupCodes = codes
+            )
+        }
+    }
+
+    /** `POST /api/2fa/disable` -> verifies code and turns off 2FA. */
+    suspend fun disableTwoFactor(hash: String, code: String): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("code", code.trim())
+        return executePost("/api/2fa/disable", body) { it }
+    }
+
+    /** `GET /api/flags` (optional `x-tq-hash` header for per-user rollout). */
+    suspend fun getFeatureFlags(hash: String? = null): ApiResult<FeatureFlags> =
+        executeGet("/api/flags", hash = hash?.takeIf { it.isNotBlank() }) { json ->
+            val f = json.optJSONObject("flags") ?: json
+            FeatureFlags(
+                calls = f.optBoolean("calls", true),
+                status = f.optBoolean("status", true),
+                broadcasts = f.optBoolean("broadcasts", true),
+                meetings = f.optBoolean("meetings", true),
+                upload = f.optBoolean("upload", true),
+                twoFactor = f.optBoolean("two_factor", true),
+                newUi = f.optBoolean("new_ui", false)
+            )
+        }
+
+    /**
+     * `POST /api/errors/report` — sends client error telemetry.
+     * IMPORTANT: NEVER includes the user's login `hash` in this payload.
+     */
+    suspend fun reportClientError(
+        message: String,
+        path: String? = null,
+        stack: String? = null,
+        level: String = "error"
+    ): ApiResult<JSONObject> {
+        val cleanMsg = message.trim().take(500).ifBlank { "Unknown client error" }
+        val body = JSONObject()
+            .put("message", cleanMsg)
+            .put("level", level.trim().ifBlank { "error" })
+        if (!path.isNullOrBlank()) body.put("path", path.trim().take(200))
+        if (!stack.isNullOrBlank()) body.put("stack", stack.trim().take(2000))
+        return executePost("/api/errors/report", body) { it }
     }
 
     private suspend fun <T> executeGet(
@@ -353,6 +973,66 @@ class TalqentApiClient(
         } catch (t: Throwable) {
             Log.w(TAG, "POST $path failed: ${t.message}")
             ApiResult.Err(t.message ?: "Network error")
+        }
+    }
+
+    private suspend fun <T> executeDelete(
+        path: String,
+        hash: String?,
+        parser: (JSONObject) -> T
+    ): ApiResult<T> = withContext(Dispatchers.IO) {
+        try {
+            val builder = Request.Builder()
+                .url("${TalqentBackendConfig.BASE_URL}$path")
+                .delete()
+            if (!hash.isNullOrBlank()) {
+                builder.header(TalqentBackendConfig.HEADER_HASH, hash.trim())
+            }
+            httpClient.newCall(builder.build()).execute().use { resp ->
+                val reqId = resp.header("x-request-id")
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val errText = runCatching { JSONObject(raw).optString("error") }
+                        .getOrNull()
+                        .orEmpty()
+                        .ifBlank { "HTTP ${resp.code}" }
+                    return@withContext ApiResult.Err(errText, resp.code, reqId)
+                }
+                val json = if (raw.isBlank()) JSONObject() else JSONObject(raw)
+                ApiResult.Ok(parser(json), reqId)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "DELETE $path failed: ${t.message}")
+            ApiResult.Err(t.message ?: "Network error")
+        }
+    }
+
+    private suspend fun <T> executeMultipartPost(
+        path: String,
+        body: MultipartBody,
+        parser: (JSONObject) -> T
+    ): ApiResult<T> = withContext(Dispatchers.IO) {
+        try {
+            val req = Request.Builder()
+                .url("${TalqentBackendConfig.BASE_URL}$path")
+                .post(body)
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val reqId = resp.header("x-request-id")
+                val raw = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    val errText = runCatching { JSONObject(raw).optString("error") }
+                        .getOrNull()
+                        .orEmpty()
+                        .ifBlank { "HTTP ${resp.code}" }
+                    return@withContext ApiResult.Err(errText, resp.code, reqId)
+                }
+                val json = if (raw.isBlank()) JSONObject() else JSONObject(raw)
+                ApiResult.Ok(parser(json), reqId)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "UPLOAD $path failed: ${t.message}")
+            ApiResult.Err(t.message ?: "Upload failed")
         }
     }
 

@@ -75,15 +75,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.data.model.ChatMessage
 import com.example.ui.components.GlassCanvas
 import com.example.ui.components.GlassPanel
 import com.example.ui.components.GlassPill
 import com.example.ui.components.GlassSubHeader
-import com.example.ui.theme.AccentSage
+import com.example.ui.components.TalqentEmptyState
 import com.example.ui.theme.AccentSlate
-import com.example.ui.theme.AccentTerracotta
 import com.example.ui.theme.LocalTalqentGlass
 import com.example.ui.theme.PillShape
+import com.example.util.extractFirstLinkPreview
 import kotlinx.coroutines.delay
 
 /** Screen 12: Camera (with graceful runtime CAMERA permission & zero-permission Photo Picker) */
@@ -381,17 +382,28 @@ fun VideoNoteScreen(onSendNote: (String) -> Unit, onBack: () -> Unit) {
 
 /** Screen 36: Media Gallery */
 @Composable
-fun MediaGalleryScreen(conversationTitle: String, onBack: () -> Unit) {
+fun MediaGalleryScreen(
+    conversationTitle: String,
+    messages: List<ChatMessage> = emptyList(),
+    onBack: () -> Unit
+) {
     val g = LocalTalqentGlass.current
     var tab by remember { mutableStateOf("Photos") }
-    val items = when (tab) {
-        "Docs" -> listOf("Talqent_Tokens.pdf · 1.2 MB", "Release_Checklist.md · 42 KB", "Sprint_Notes.docx · 310 KB")
-        "Links" -> listOf("talqent.app/design-system", "fonts.google.com/specimen/Inter", "m3.material.io/components")
-        else -> listOf("Stone_Paper_Mock.jpg", "Icon_Draft_v3.png", "Evening_Sync_Board.jpg", "Warm_Chai_Morning.jpg")
+    val items = remember(messages, tab) {
+        when (tab) {
+            "Docs" -> messages
+                .filter { it.kind == "file" }
+                .map { "${it.text} · ${it.timeLabel}" }
+            "Links" -> messages
+                .mapNotNull { m -> extractFirstLinkPreview(m.text)?.let { "${it.url} · ${m.timeLabel}" } }
+            else -> messages
+                .filter { it.kind == "image" || it.kind == "video_note" }
+                .map { "${it.text} · ${it.timeLabel}" }
+        }
     }
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
-            GlassSubHeader("Media Gallery", conversationTitle, onBack = onBack)
+            GlassSubHeader("Media Gallery", conversationTitle.ifBlank { "Shared items" }, onBack = onBack)
             Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Photos", "Docs", "Links").forEach { t ->
@@ -400,15 +412,25 @@ fun MediaGalleryScreen(conversationTitle: String, onBack: () -> Unit) {
                         }
                     }
                 }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(items) { label ->
-                        GlassPanel {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(g.brand.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                                    Icon(if (tab == "Docs") Icons.Rounded.Description else Icons.Rounded.Image, contentDescription = null, tint = g.brand)
+                if (items.isEmpty()) {
+                    GlassPanel {
+                        TalqentEmptyState(
+                            icon = if (tab == "Docs") Icons.Rounded.Description else Icons.Rounded.Image,
+                            title = "No ${tab.lowercase()} shared yet",
+                            subtitle = "Shared ${tab.lowercase()} in this chat will appear here."
+                        )
+                    }
+                } else {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(items) { label ->
+                            GlassPanel {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(g.brand.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                                        Icon(if (tab == "Docs") Icons.Rounded.Description else Icons.Rounded.Image, contentDescription = null, tint = g.brand)
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(label, style = MaterialTheme.typography.titleSmall)
                                 }
-                                Spacer(Modifier.width(12.dp))
-                                Text(label, style = MaterialTheme.typography.titleSmall)
                             }
                         }
                     }
@@ -420,29 +442,38 @@ fun MediaGalleryScreen(conversationTitle: String, onBack: () -> Unit) {
 
 /** Screen 38: Memories */
 @Composable
-fun MemoriesScreen(onBack: () -> Unit) {
-    val g = LocalTalqentGlass.current
-    val memories = listOf(
-        Triple("1 Year Ago · Bengaluru Meetup", "Shared 14 photos and 2 voice notes in Gdg.", Color(0xFF18181B)),
-        Triple("First Liquid-Glass Sketch", "Saved Messages · Monochrome glass palette locked in.", Color(0xFF2E2E33)),
-        Triple("Late Night Release Sync", "Group call lasted 48m with Priya and Aarav.", Color(0xFF45454C))
-    )
+fun MemoriesScreen(
+    highlights: List<Triple<String, String, Color>> = emptyList(),
+    onBack: () -> Unit
+) {
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
-            GlassSubHeader("Memories", "Calm highlights from your chats", onBack = onBack)
+            GlassSubHeader("Memories", "Highlights from your chats", onBack = onBack)
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                items(memories) { (title, body, accent) ->
-                    Surface(
-                        shape = RoundedCornerShape(24.dp),
-                        color = accent,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(22.dp)) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.height(10.dp))
-                            Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
-                            Spacer(Modifier.height(4.dp))
-                            Text(body, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.88f))
+                if (highlights.isEmpty()) {
+                    item {
+                        GlassPanel {
+                            TalqentEmptyState(
+                                icon = Icons.Rounded.AutoAwesome,
+                                title = "No memories yet",
+                                subtitle = "Star important messages or share photos in your chats to see highlights here."
+                            )
+                        }
+                    }
+                } else {
+                    items(highlights) { (title, body, accent) ->
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = accent,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(22.dp)) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                                Spacer(Modifier.height(10.dp))
+                                Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White)
+                                Spacer(Modifier.height(4.dp))
+                                Text(body, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.88f))
+                            }
                         }
                     }
                 }

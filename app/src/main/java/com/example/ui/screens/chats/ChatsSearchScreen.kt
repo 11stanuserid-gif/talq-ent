@@ -67,7 +67,9 @@ import com.example.data.model.Conversation
 import com.example.ui.components.GlassCanvas
 import com.example.ui.components.GlassDivider
 import com.example.ui.components.GlassPanel
+import com.example.ui.components.MascotMood
 import com.example.ui.components.ResponsiveGlassContainer
+import com.example.ui.components.TalqentAnimatedMascot
 import com.example.ui.components.TalqentEmptyState
 import com.example.ui.components.TalqentFilterChip
 import com.example.ui.components.liquidTouch
@@ -418,20 +420,32 @@ fun ChatsSearchScreen(
                                 contentPadding = PaddingValues(16.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                TalqentEmptyState(
-                                    icon = Icons.Outlined.Search,
-                                    title = "No matching chats",
-                                    subtitle = if (debouncedQuery.isNotBlank()) {
-                                        "Nothing found for \"$debouncedQuery\". Try another name or message."
-                                    } else {
-                                        "No chats in this filter yet."
-                                    },
-                                    actionLabel = if (query.isNotBlank() || category != "all") "Reset search" else null,
-                                    onAction = {
-                                        query = ""
-                                        category = "all"
-                                    }
-                                )
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    TalqentAnimatedMascot(
+                                        size = 96.dp,
+                                        mood = if (debouncedQuery.isNotBlank()) MascotMood.THINKING else MascotMood.IDLE,
+                                        showGroundShadow = true,
+                                        enableTapBounce = true,
+                                        contentDescription = "Talqent"
+                                    )
+                                    TalqentEmptyState(
+                                        icon = Icons.Outlined.Search,
+                                        title = "No matching chats",
+                                        subtitle = if (debouncedQuery.isNotBlank()) {
+                                            "Nothing found for \"$debouncedQuery\". Try another name or message."
+                                        } else {
+                                            "No chats in this filter yet."
+                                        },
+                                        actionLabel = if (query.isNotBlank() || category != "all") "Reset search" else null,
+                                        onAction = {
+                                            query = ""
+                                            category = "all"
+                                        }
+                                    )
+                                }
                             }
                         }
                     } else {

@@ -1,8 +1,7 @@
 package com.example.ui.screens.auth
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,32 +19,38 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Call
-import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.AlternateEmail
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SwitchAccount
-import androidx.compose.material.icons.rounded.VideoCall
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,24 +60,26 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.AppPreferences
@@ -81,207 +88,134 @@ import com.example.data.model.UserProfile
 import com.example.ui.components.GlassCanvas
 import com.example.ui.components.GlassDivider
 import com.example.ui.components.GlassPanel
-import com.example.ui.components.GlassPill
 import com.example.ui.components.GlassRowItem
 import com.example.ui.components.GlassSubHeader
 import com.example.ui.components.GlassToggleRow
+import com.example.ui.components.MascotMood
+import com.example.ui.components.TalqentAnimatedMascot
 import com.example.ui.components.TalqentAvatar
 import com.example.ui.theme.LocalTalqentGlass
 import com.example.ui.theme.MonoLabelStyle
 import com.example.ui.theme.PillShape
 import java.util.Locale
 
-private data class IntroSlide(
-    val icon: ImageVector,
-    val eyebrow: String,
-    val title: String,
-    val desc: String
-)
-
-private val introSlides = listOf(
-    IntroSlide(
-        Icons.Rounded.Lock,
-        "End-to-end encrypted",
-        "Private conversations, calm by design",
-        "Chats, voice notes, and calls stay on your terms with App Lock, hidden vaults, and zero noise."
-    ),
-    IntroSlide(
-        Icons.Rounded.VideoCall,
-        "Crystal-clear rooms",
-        "Voice & video calls without clutter",
-        "Start 1-on-1 calls or scheduled video rooms in one tap with low-latency audio."
-    ),
-    IntroSlide(
-        Icons.Rounded.AutoAwesome,
-        "Built-in intelligence",
-        "Summarize, draft, and stay organized",
-        "Catch up on unread threads, schedule messages, and manage channels effortlessly."
+@Composable
+private fun clearGlassFieldColors(): TextFieldColors {
+    val g = LocalTalqentGlass.current
+    val ink = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val hairline = if (g.isDark) Color(0x38FFFFFF) else Color(0x280B0B0D)
+    val focusFill = if (g.isDark) Color(0x28FFFFFF) else Color.White.copy(alpha = 0.36f)
+    val idleFill = if (g.isDark) Color(0x16FFFFFF) else Color.White.copy(alpha = 0.16f)
+    return OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = focusFill,
+        unfocusedContainerColor = idleFill,
+        focusedBorderColor = g.brand,
+        unfocusedBorderColor = hairline,
+        cursorColor = g.brand,
+        focusedTextColor = ink,
+        unfocusedTextColor = ink,
+        focusedLabelColor = ink,
+        unfocusedLabelColor = muted,
+        focusedLeadingIconColor = ink,
+        unfocusedLeadingIconColor = muted,
+        focusedTrailingIconColor = ink,
+        unfocusedTrailingIconColor = muted
     )
-)
+}
 
-private val CleanWhiteBg = Color(0xFFFFFFFF)
-private val CleanSurfaceSoft = Color(0xFFF6F6F9)
-private val CleanBorder = Color(0xFFE7E7EE)
-private val CleanInk = Color(0xFF0B0B0D)
-private val CleanMuted = Color(0xFF6A6A74)
-
-/** Screen 31: Talqent — Intro (Pure Clean White) */
+/** Screen 31: Talqent — Clean Open Auth Gate (no white box behind buttons, elevated CTAs) */
 @Composable
 fun AuthIntroScreen(
     onOpenHashSignup: () -> Unit,
     onOpenHashLogin: () -> Unit,
-    onQuickDemoLogin: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onQuickDemoLogin: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null
 ) {
-    var slideIndex by remember { mutableIntStateOf(0) }
-    val slide = introSlides[slideIndex]
+    val g = LocalTalqentGlass.current
+    val ink = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val hairline = if (g.isDark) Color(0x40FFFFFF) else Color(0x300B0B0D)
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(CleanWhiteBg)
-    ) {
+    GlassCanvas {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+                .padding(horizontal = 28.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Clean Minimal Top Bar
+            // Optional Back Bar (only when opened from Settings -> Accounts)
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TalqentMascotImage(size = 34.dp, contentDescription = "Talqent")
-                    Text(
-                        text = "Talqent",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.4).sp
-                        ),
-                        color = CleanInk
-                    )
-                }
-                TextButton(
-                    onClick = {
-                        when {
-                            onBack != null -> onBack()
-                            onQuickDemoLogin != null -> onQuickDemoLogin()
-                            else -> onOpenHashLogin()
-                        }
-                    },
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag(if (onBack != null) "intro_back_button" else "demo_hash_login_button")
-                ) {
-                    Text(
-                        text = if (onBack != null) "Back" else "Skip",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                        color = CleanMuted
-                    )
-                }
-            }
-
-            // Center Hero Mascot + Clean Editorial Copy
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp)
-            ) {
-                TalqentMascotImage(
-                    size = 168.dp,
-                    contentDescription = "Talqent message mascot"
-                )
-
-                Surface(
-                    color = CleanSurfaceSoft,
-                    shape = PillShape,
-                    border = BorderStroke(1.dp, CleanBorder)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                if (onBack != null) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("intro_back_button")
                     ) {
                         Icon(
-                            imageVector = slide.icon,
-                            contentDescription = null,
-                            tint = CleanInk,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = slide.eyebrow,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                            color = CleanInk
-                        )
-                    }
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                ) {
-                    Text(
-                        text = slide.title,
-                        style = MaterialTheme.typography.headlineLarge.copy(
-                            fontSize = 28.sp,
-                            lineHeight = 34.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.6).sp
-                        ),
-                        color = CleanInk,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = slide.desc,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 15.sp,
-                            lineHeight = 22.sp
-                        ),
-                        color = CleanMuted,
-                        textAlign = TextAlign.Center
-                    )
-                }
-
-                // Slide Indicator Dots
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = 4.dp)
-                ) {
-                    introSlides.indices.forEach { i ->
-                        val active = i == slideIndex
-                        val w by animateDpAsState(
-                            targetValue = if (active) 24.dp else 7.dp,
-                            animationSpec = tween(180),
-                            label = "dot_w"
-                        )
-                        Box(
-                            modifier = Modifier
-                                .height(7.dp)
-                                .width(w)
-                                .clip(PillShape)
-                                .background(if (active) CleanInk else Color(0xFFDADAE3))
-                                .clickable { slideIndex = i }
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = ink
                         )
                     }
                 }
             }
 
-            // Bottom Clean CTAs
+            Spacer(Modifier.weight(1.1f))
+
+            // Character Only (transparent) + Brand Wordmark + Concise Messaging Tagline
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                TalqentAnimatedMascot(
+                    size = 192.dp,
+                    mood = MascotMood.IDLE,
+                    showGroundShadow = true,
+                    showSpeedStreaks = true,
+                    enableTapBounce = true,
+                    enableDragPhysics = true,
+                    contentDescription = "Talqent"
+                )
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = "Talqent",
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.9).sp
+                    ),
+                    color = ink,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Simple, private messaging.",
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 15.sp,
+                        letterSpacing = 0.1.sp
+                    ),
+                    color = muted,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            Spacer(Modifier.height(48.dp))
+
+            // Elevated Frameless Buttons — Zero white card behind them
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Button(
                     onClick = onOpenHashSignup,
@@ -290,97 +224,90 @@ fun AuthIntroScreen(
                         .height(54.dp)
                         .testTag("open_hash_signup"),
                     shape = PillShape,
+                    elevation = ButtonDefaults.buttonElevation(
+                        defaultElevation = 2.dp,
+                        pressedElevation = 0.dp
+                    ),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = CleanInk,
-                        contentColor = CleanWhiteBg
+                        containerColor = g.brand,
+                        contentColor = g.onBrand
                     )
                 ) {
                     Text(
-                        "Get started",
+                        text = "Sign up",
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+
+                OutlinedButton(
+                    onClick = onOpenHashLogin,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("open_hash_login"),
+                    shape = PillShape,
+                    border = BorderStroke(1.2.dp, hairline),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = Color.Transparent,
+                        contentColor = ink
+                    )
                 ) {
-                    OutlinedButton(
-                        onClick = { slideIndex = (slideIndex + 1) % introSlides.size },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .testTag("intro_next_btn"),
-                        shape = PillShape,
-                        border = BorderStroke(1.dp, CleanBorder),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = CleanWhiteBg,
-                            contentColor = CleanInk
+                    Text(
+                        text = "Log in",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
-                    ) {
-                        Text(
-                            "Next",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium)
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onOpenHashLogin,
-                        modifier = Modifier
-                            .weight(1.4f)
-                            .height(50.dp)
-                            .testTag("open_hash_login"),
-                        shape = PillShape,
-                        border = BorderStroke(1.dp, CleanBorder),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = CleanSurfaceSoft,
-                            contentColor = CleanInk
-                        )
-                    ) {
-                        Text(
-                            "Sign in with hash",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium)
-                        )
-                    }
+                    )
                 }
             }
+
+            Spacer(Modifier.weight(0.75f))
         }
     }
 }
 
-/** Screen 28: Talqent — Hash Login (Pure Clean White) */
+/** Screen 28: Talqent — Hash Login (Clean Open Modern Glass, zero white card) */
 @Composable
 fun HashLoginScreen(
     currentHash: String = "",
     savedAccounts: List<HashAccount>,
     onLoginWithHash: (String) -> Boolean,
+    onLoginWithHashAsync: ((String, (Boolean, String?) -> Unit) -> Unit)? = null,
+    onLoginWith2faAsync: ((hash: String, totpCode: String?, backupCode: String?, (Boolean, Boolean, String?) -> Unit) -> Unit)? = null,
     onOpenSignup: (() -> Unit)? = null,
     onBack: () -> Unit
 ) {
+    val g = LocalTalqentGlass.current
+    val ink = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val hairline = if (g.isDark) Color(0x38FFFFFF) else Color(0x280B0B0D)
     val clipboard = LocalClipboardManager.current
     var hashInput by remember(currentHash) { mutableStateOf(currentHash) }
     var masked by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var verifying by remember { mutableStateOf(false) }
+    var requires2fa by remember { mutableStateOf(false) }
+    var useBackupCode by remember { mutableStateOf(false) }
+    var twoFaInput by remember { mutableStateOf("") }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(CleanWhiteBg)
-    ) {
+    GlassCanvas {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Minimal Back Header
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
@@ -388,189 +315,157 @@ fun HashLoginScreen(
                     modifier = Modifier.testTag("back_button")
                 ) {
                     Icon(
-                        Icons.AutoMirrored.Rounded.ArrowBack,
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back",
-                        tint = CleanInk
+                        tint = ink
                     )
                 }
-                Text(
-                    "Talqent",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = CleanInk
-                )
-                Spacer(Modifier.size(48.dp))
             }
 
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .fillMaxWidth()
+                    .widthIn(max = 440.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                TalqentMascotImage(size = 96.dp, contentDescription = "Talqent")
-                Spacer(Modifier.height(14.dp))
+                val loginMood = when {
+                    verifying -> MascotMood.SEND_DASH
+                    errorMsg != null -> MascotMood.ERROR
+                    masked || requires2fa -> MascotMood.SHY
+                    else -> MascotMood.IDLE
+                }
+                val loginGazeX = if (hashInput.isNotEmpty() && !masked && !verifying && errorMsg == null) {
+                    (-0.055f + (hashInput.length.coerceAtMost(24) / 24f) * 0.12f)
+                } else 0f
+                val loginGazeY = if (hashInput.isNotEmpty() && !masked && !verifying && errorMsg == null) 0.042f else 0f
+                TalqentAnimatedMascot(
+                    size = 94.dp,
+                    mood = loginMood,
+                    showGroundShadow = true,
+                    enableTapBounce = true,
+                    externalEyeLookX = loginGazeX,
+                    externalEyeLookY = loginGazeY,
+                    contentDescription = "Talqent"
+                )
+                Spacer(Modifier.height(10.dp))
                 Text(
-                    "Welcome back",
+                    text = if (requires2fa) "Two-factor check" else "Log in",
                     style = MaterialTheme.typography.headlineLarge.copy(
-                        fontSize = 28.sp,
+                        fontSize = 30.sp,
                         fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.6).sp
+                        letterSpacing = (-0.7).sp
                     ),
-                    color = CleanInk,
+                    color = ink,
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Enter your private login hash to continue.",
+                    text = if (requires2fa) {
+                        if (useBackupCode) "Enter one single-use backup code."
+                        else "Enter the 6-digit code from your authenticator app."
+                    } else {
+                        "Enter your hash to open your chats."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = CleanMuted,
+                    color = muted,
                     textAlign = TextAlign.Center
                 )
 
                 Spacer(Modifier.height(28.dp))
 
-                // Clean White Form Card
-                Surface(
-                    color = CleanWhiteBg,
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, CleanBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                if (requires2fa) {
+                    OutlinedTextField(
+                        value = twoFaInput,
+                        onValueChange = { raw ->
+                            twoFaInput = if (useBackupCode) raw.take(32) else raw.filter { it.isDigit() }.take(6)
+                            errorMsg = null
+                        },
+                        label = { Text(if (useBackupCode) "Backup code" else "6-digit code") },
+                        placeholder = {
                             Text(
-                                "Login hash",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                                color = CleanInk
+                                text = if (useBackupCode) "Enter backup code" else "123456",
+                                style = MonoLabelStyle,
+                                color = muted.copy(alpha = 0.65f)
                             )
-                            Text(
-                                text = if (masked) "Show" else "Hide",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = CleanMuted,
-                                modifier = Modifier
-                                    .clip(PillShape)
-                                    .clickable { masked = !masked }
-                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Shield,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
                             )
-                        }
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = if (useBackupCode) KeyboardType.Text else KeyboardType.NumberPassword
+                        ),
+                        textStyle = MonoLabelStyle.copy(fontSize = 18.sp, color = ink),
+                        singleLine = true,
+                        colors = clearGlassFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("two_factor_login_input"),
+                        shape = RoundedCornerShape(18.dp)
+                    )
 
-                        OutlinedTextField(
-                            value = if (masked && hashInput.isNotEmpty()) "••••-••••-••••-••••" else hashInput,
-                            onValueChange = {
-                                if (!masked) {
-                                    hashInput = it.uppercase(Locale.US)
-                                    errorMsg = null
-                                }
-                            },
-                            placeholder = {
-                                Text(
-                                    "TQ-8F3A-91C2-E4B7",
-                                    style = MonoLabelStyle,
-                                    color = Color(0xFFA2A2AD)
-                                )
-                            },
-                            textStyle = MonoLabelStyle.copy(fontSize = 14.sp, color = CleanInk),
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = CleanSurfaceSoft,
-                                unfocusedContainerColor = CleanSurfaceSoft,
-                                focusedBorderColor = CleanInk,
-                                unfocusedBorderColor = CleanBorder,
-                                cursorColor = CleanInk,
-                                focusedTextColor = CleanInk,
-                                unfocusedTextColor = CleanInk
-                            ),
+                    if (errorMsg != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = errorMsg ?: "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("hash_login_input"),
-                            shape = RoundedCornerShape(16.dp)
+                                .padding(horizontal = 4.dp)
                         )
+                    }
 
-                        if (errorMsg != null) {
-                            Text(
-                                text = errorMsg ?: "",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
+                    Spacer(Modifier.height(14.dp))
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    val pasted = clipboard.getText()?.text?.trim()
-                                    masked = false
-                                    hashInput = if (!pasted.isNullOrBlank()) pasted.uppercase(Locale.US)
-                                    else "TQ-8F3A-91C2-E4B7"
-                                    errorMsg = null
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("hash_paste_btn"),
-                                shape = PillShape,
-                                border = BorderStroke(1.dp, CleanBorder),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = CleanWhiteBg,
-                                    contentColor = CleanInk
-                                )
-                            ) {
-                                Text("Paste", style = MaterialTheme.typography.labelLarge)
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    masked = false
-                                    hashInput = "TQ-8F3A-91C2-E4B7"
-                                    errorMsg = null
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("hash_qr_btn"),
-                                shape = PillShape,
-                                border = BorderStroke(1.dp, CleanBorder),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = CleanWhiteBg,
-                                    contentColor = CleanInk
-                                )
-                            ) {
-                                Text("Scan QR", style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-
-                        Spacer(Modifier.height(2.dp))
-
-                        Button(
-                            onClick = {
-                                val clean = hashInput.trim()
-                                if (clean.length < 6) {
-                                    errorMsg = "Please enter a valid hash (e.g. TQ-8F3A-91C2-E4B7)."
-                                } else if (!onLoginWithHash(clean)) {
-                                    errorMsg = "Hash not found on this device. Tap Create account or choose a saved hash below."
+                    Button(
+                        onClick = {
+                            val cleanHash = hashInput.trim()
+                            val cleanCode = twoFaInput.trim()
+                            if ((!useBackupCode && cleanCode.length != 6) || (useBackupCode && cleanCode.length < 6)) {
+                                errorMsg = if (useBackupCode) "Enter a valid backup code." else "Enter the 6-digit authenticator code."
+                            } else if (onLoginWith2faAsync != null) {
+                                verifying = true
+                                errorMsg = null
+                                onLoginWith2faAsync(
+                                    cleanHash,
+                                    if (useBackupCode) null else cleanCode,
+                                    if (useBackupCode) cleanCode else null
+                                ) { ok, stillNeeds2fa, err ->
+                                    verifying = false
+                                    if (!ok) {
+                                        requires2fa = stillNeeds2fa || true
+                                        errorMsg = err ?: "Invalid code."
+                                    }
                                 }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("verify_hash_button"),
-                            shape = PillShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = CleanInk,
-                                contentColor = CleanWhiteBg
+                            }
+                        },
+                        enabled = !verifying,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("verify_two_factor_button"),
+                        shape = PillShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = g.brand,
+                            contentColor = g.onBrand
+                        )
+                    ) {
+                        if (verifying) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = g.onBrand
                             )
-                        ) {
+                        } else {
                             Text(
-                                "Sign in",
+                                text = "Verify & log in",
                                 style = MaterialTheme.typography.titleSmall.copy(
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.SemiBold
@@ -578,75 +473,244 @@ fun HashLoginScreen(
                             )
                         }
                     }
+
+                    Spacer(Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = {
+                                useBackupCode = !useBackupCode
+                                twoFaInput = ""
+                                errorMsg = null
+                            },
+                            modifier = Modifier.testTag("toggle_backup_code_button")
+                        ) {
+                            Text(
+                                text = if (useBackupCode) "Use 6-digit code" else "Use backup code",
+                                color = g.brand
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                requires2fa = false
+                                useBackupCode = false
+                                twoFaInput = ""
+                                errorMsg = null
+                            },
+                            modifier = Modifier.testTag("back_to_hash_button")
+                        ) {
+                            Text("Change hash", color = muted)
+                        }
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = if (masked && hashInput.isNotEmpty()) "••••-••••-••••-••••" else hashInput,
+                        onValueChange = {
+                            if (!masked) {
+                                hashInput = it.uppercase(Locale.US)
+                                errorMsg = null
+                            }
+                        },
+                        label = { Text("Login hash") },
+                        placeholder = {
+                            Text(
+                                text = "Paste or enter hash",
+                                style = MonoLabelStyle,
+                                color = muted.copy(alpha = 0.65f)
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { masked = !masked }) {
+                                Icon(
+                                    imageVector = if (masked) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                    contentDescription = if (masked) "Show hash" else "Hide hash",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        },
+                        textStyle = MonoLabelStyle.copy(fontSize = 14.sp, color = ink),
+                        singleLine = true,
+                        colors = clearGlassFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("hash_login_input"),
+                        shape = RoundedCornerShape(18.dp)
+                    )
+
+                    if (errorMsg != null) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = errorMsg ?: "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp)
+                        )
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    Button(
+                        onClick = {
+                            val clean = hashInput.trim()
+                            if (clean.length < 6) {
+                                errorMsg = "Enter a valid login hash."
+                            } else if (onLoginWith2faAsync != null) {
+                                verifying = true
+                                errorMsg = null
+                                onLoginWith2faAsync(clean, null, null) { ok, needs2fa, err ->
+                                    verifying = false
+                                    if (!ok) {
+                                        if (needs2fa) {
+                                            requires2fa = true
+                                            useBackupCode = false
+                                            twoFaInput = ""
+                                            errorMsg = null
+                                        } else {
+                                            errorMsg = err ?: "Hash not found."
+                                        }
+                                    }
+                                }
+                            } else if (onLoginWithHashAsync != null) {
+                                verifying = true
+                                errorMsg = null
+                                onLoginWithHashAsync(clean) { ok, err ->
+                                    verifying = false
+                                    if (!ok) {
+                                        errorMsg = err ?: "Hash not found."
+                                    }
+                                }
+                            } else if (!onLoginWithHash(clean)) {
+                                errorMsg = "Hash not found."
+                            }
+                        },
+                        enabled = !verifying,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("verify_hash_button"),
+                        shape = PillShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = g.brand,
+                            contentColor = g.onBrand
+                        )
+                    ) {
+                        if (verifying) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = g.onBrand
+                            )
+                        } else {
+                            Text(
+                                text = "Log in",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            val pasted = clipboard.getText()?.text?.trim().orEmpty()
+                            masked = false
+                            if (pasted.isNotBlank()) {
+                                hashInput = pasted
+                                errorMsg = null
+                            } else {
+                                errorMsg = "Clipboard empty."
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("hash_paste_btn"),
+                        shape = PillShape,
+                        border = BorderStroke(1.dp, hairline),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color.Transparent,
+                            contentColor = ink
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentPaste,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Paste hash", style = MaterialTheme.typography.labelLarge)
+                    }
                 }
 
                 if (savedAccounts.isNotEmpty()) {
-                    Spacer(Modifier.height(16.dp))
-                    Surface(
-                        color = CleanSurfaceSoft,
-                        shape = RoundedCornerShape(22.dp),
-                        border = BorderStroke(1.dp, CleanBorder),
-                        modifier = Modifier.fillMaxWidth()
+                    Spacer(Modifier.height(22.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .border(1.dp, hairline, RoundedCornerShape(20.dp))
+                            .background(Color.White.copy(alpha = if (g.isDark) 0.06f else 0.16f))
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "Saved accounts",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = muted,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                        savedAccounts.forEachIndexed { idx, acc ->
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(bottom = 8.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        hashInput = acc.hashId
+                                        onLoginWithHash(acc.hashId)
+                                    }
+                                    .padding(vertical = 10.dp, horizontal = 6.dp)
+                                    .testTag("saved_hash_${acc.hashId}"),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    Icons.Rounded.Security,
-                                    contentDescription = null,
-                                    tint = CleanInk,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
+                                TalqentAvatar(acc.displayName.take(2), "teal", 40.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = acc.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = ink
+                                    )
+                                    Text(
+                                        text = acc.hashId,
+                                        style = MonoLabelStyle.copy(fontSize = 11.sp),
+                                        color = muted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 Text(
-                                    "Saved on this device",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                                    color = CleanInk
+                                    text = "Use",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = g.brand
                                 )
                             }
-                            savedAccounts.forEachIndexed { idx, acc ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable {
-                                            hashInput = acc.hashId
-                                            onLoginWithHash(acc.hashId)
-                                        }
-                                        .padding(vertical = 10.dp, horizontal = 6.dp)
-                                        .testTag("saved_hash_${acc.hashId}"),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    TalqentAvatar(acc.displayName.take(2), "teal", 40.dp)
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            acc.displayName,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = CleanInk
-                                        )
-                                        Text(
-                                            acc.hashId,
-                                            style = MonoLabelStyle.copy(fontSize = 11.sp),
-                                            color = CleanMuted
-                                        )
-                                    }
-                                    Text(
-                                        "Tap",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = CleanInk
-                                    )
-                                }
-                                if (idx < savedAccounts.lastIndex) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(1.dp)
-                                            .background(CleanBorder)
-                                    )
-                                }
+                            if (idx < savedAccounts.lastIndex) {
+                                GlassDivider()
                             }
                         }
                     }
@@ -654,12 +718,16 @@ fun HashLoginScreen(
             }
 
             if (onOpenSignup != null) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(bottom = 8.dp)
                 ) {
+                    Text(
+                        text = "New to Talqent?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = muted
+                    )
                     TextButton(
                         onClick = onOpenSignup,
                         modifier = Modifier
@@ -667,18 +735,20 @@ fun HashLoginScreen(
                             .testTag("login_to_signup_btn")
                     ) {
                         Text(
-                            "New here? Create account",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = CleanInk
+                            text = "Sign up",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = ink
                         )
                     }
                 }
+            } else {
+                Spacer(Modifier.height(12.dp))
             }
         }
     }
 }
 
-/** Screen 29: Talqent — Hash Signup (Pure Clean White) */
+/** Screen 29: Talqent — Hash Signup (Clean Open Modern Glass, matching Login, zero white card) */
 @Composable
 fun HashSignupScreen(
     initialHash: String,
@@ -686,31 +756,37 @@ fun HashSignupScreen(
     isSignedInRotate: Boolean = false,
     onGenerateHash: () -> String,
     onCreateOrSave: (displayName: String, hashId: String) -> Unit,
+    onRegisterLive: ((displayName: String, fallbackHash: String, onDone: () -> Unit) -> Unit)? = null,
+    onOpenLogin: (() -> Unit)? = null,
     onBack: () -> Unit
 ) {
+    val g = LocalTalqentGlass.current
+    val ink = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val hairline = if (g.isDark) Color(0x38FFFFFF) else Color(0x280B0B0D)
+    val stripFill = if (g.isDark) Color(0x14FFFFFF) else Color.White.copy(alpha = 0.16f)
     val clipboard = LocalClipboardManager.current
     var displayName by remember(initialDisplayName) { mutableStateOf(initialDisplayName) }
-    var handle by remember { mutableStateOf("@rohan_s") }
+    var handle by remember { mutableStateOf("") }
     var generatedHash by remember(initialHash) { mutableStateOf(initialHash.ifBlank { onGenerateHash() }) }
     var copied by remember { mutableStateOf(false) }
     var savedAck by remember { mutableStateOf(true) }
+    var creating by remember { mutableStateOf(false) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(CleanWhiteBg)
-    ) {
+    GlassCanvas {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
@@ -718,250 +794,286 @@ fun HashSignupScreen(
                     modifier = Modifier.testTag("back_button")
                 ) {
                     Icon(
-                        Icons.AutoMirrored.Rounded.ArrowBack,
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back",
-                        tint = CleanInk
+                        tint = ink
                     )
                 }
-                Text(
-                    "Talqent",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = CleanInk
-                )
-                Spacer(Modifier.size(48.dp))
             }
 
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .fillMaxWidth()
+                    .widthIn(max = 440.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                TalqentMascotImage(size = 88.dp, contentDescription = "Talqent")
-                Spacer(Modifier.height(12.dp))
+                val signupMood = when {
+                    creating -> MascotMood.SEND_DASH
+                    copied -> MascotMood.HAPPY
+                    else -> MascotMood.IDLE
+                }
+                val activeTextLen = if (handle.isNotEmpty()) handle.length else displayName.length
+                val signupGazeX = if (activeTextLen > 0 && !creating && !copied) {
+                    (-0.055f + (activeTextLen.coerceAtMost(18) / 18f) * 0.12f)
+                } else 0f
+                val signupGazeY = if (activeTextLen > 0 && !creating && !copied) 0.040f else 0f
+                TalqentAnimatedMascot(
+                    size = 90.dp,
+                    mood = signupMood,
+                    showGroundShadow = true,
+                    enableTapBounce = true,
+                    externalEyeLookX = signupGazeX,
+                    externalEyeLookY = signupGazeY,
+                    contentDescription = "Talqent"
+                )
+                Spacer(Modifier.height(10.dp))
                 Text(
-                    text = if (isSignedInRotate) "Rotate your hash" else "Create your account",
+                    text = if (isSignedInRotate) "Rotate hash" else "Sign up",
                     style = MaterialTheme.typography.headlineLarge.copy(
-                        fontSize = 27.sp,
+                        fontSize = 30.sp,
                         fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.6).sp
+                        letterSpacing = (-0.7).sp
                     ),
-                    color = CleanInk,
+                    color = ink,
                     textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (isSignedInRotate) {
-                        "Generate a fresh private hash for this device."
+                        "Generate a new private login hash."
                     } else {
-                        "No phone number required — just your private hash."
+                        "Create your private chat identity."
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = CleanMuted,
+                    color = muted,
                     textAlign = TextAlign.Center
                 )
 
                 Spacer(Modifier.height(24.dp))
 
-                Surface(
-                    color = CleanWhiteBg,
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, CleanBorder),
-                    modifier = Modifier.fillMaxWidth()
+                if (!isSignedInRotate) {
+                    OutlinedTextField(
+                        value = displayName,
+                        onValueChange = { displayName = it },
+                        label = { Text("Name") },
+                        placeholder = {
+                            Text("Your name", color = muted.copy(alpha = 0.65f))
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.PersonOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        singleLine = true,
+                        colors = clearGlassFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("hash_signup_name_input"),
+                        shape = RoundedCornerShape(18.dp)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = handle,
+                        onValueChange = { handle = it },
+                        label = { Text("Username (optional)") },
+                        placeholder = {
+                            Text("@username", color = muted.copy(alpha = 0.65f))
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.AlternateEmail,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        singleLine = true,
+                        colors = clearGlassFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp)
+                    )
+                    Spacer(Modifier.height(14.dp))
+                }
+
+                // Minimal Translucent Hairline Hash Strip (zero heavy white box)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .border(1.dp, hairline, RoundedCornerShape(18.dp))
+                        .background(stripFill)
+                        .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 12.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        if (!isSignedInRotate) {
-                            OutlinedTextField(
-                                value = displayName,
-                                onValueChange = { displayName = it },
-                                label = { Text("Name") },
-                                placeholder = { Text("Rohan Sharma", color = Color(0xFFA2A2AD)) },
-                                singleLine = true,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = CleanSurfaceSoft,
-                                    unfocusedContainerColor = CleanSurfaceSoft,
-                                    focusedBorderColor = CleanInk,
-                                    unfocusedBorderColor = CleanBorder,
-                                    cursorColor = CleanInk,
-                                    focusedTextColor = CleanInk,
-                                    unfocusedTextColor = CleanInk,
-                                    focusedLabelColor = CleanInk,
-                                    unfocusedLabelColor = CleanMuted
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("hash_signup_name_input"),
-                                shape = RoundedCornerShape(16.dp)
-                            )
-                            OutlinedTextField(
-                                value = handle,
-                                onValueChange = { handle = it },
-                                label = { Text("Handle") },
-                                placeholder = { Text("@rohan_s", color = Color(0xFFA2A2AD)) },
-                                singleLine = true,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = CleanSurfaceSoft,
-                                    unfocusedContainerColor = CleanSurfaceSoft,
-                                    focusedBorderColor = CleanInk,
-                                    unfocusedBorderColor = CleanBorder,
-                                    cursorColor = CleanInk,
-                                    focusedTextColor = CleanInk,
-                                    unfocusedTextColor = CleanInk,
-                                    focusedLabelColor = CleanInk,
-                                    unfocusedLabelColor = CleanMuted
-                                ),
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp)
-                            )
-                        }
-
-                        // Crisp Hash Display Tile
-                        Surface(
-                            color = CleanSurfaceSoft,
-                            shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(1.dp, CleanBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        "Your hash",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                                        color = CleanInk
-                                    )
-                                    Text(
-                                        text = "Regenerate",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = CleanMuted,
-                                        modifier = Modifier
-                                            .clip(PillShape)
-                                            .clickable {
-                                                generatedHash = onGenerateHash()
-                                                copied = false
-                                            }
-                                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                                            .testTag("rotate_hash_button")
-                                    )
-                                }
-                                Text(
-                                    text = generatedHash,
-                                    style = MonoLabelStyle.copy(
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = 0.6.sp
-                                    ),
-                                    color = CleanInk
-                                )
-                                OutlinedButton(
-                                    onClick = {
-                                        clipboard.setText(AnnotatedString(generatedHash))
-                                        copied = true
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("copy_hash_button"),
-                                    shape = PillShape,
-                                    border = BorderStroke(1.dp, CleanBorder),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = CleanWhiteBg,
-                                        contentColor = CleanInk
-                                    )
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.ContentCopy,
-                                        contentDescription = null,
-                                        tint = CleanInk,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        if (copied) "Copied!" else "Copy hash",
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
-                            }
-                        }
-
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { savedAck = !savedAck }
-                                .padding(vertical = 2.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Checkbox(
-                                checked = savedAck,
-                                onCheckedChange = { savedAck = it },
-                                colors = CheckboxDefaults.colors(
-                                    checkedColor = CleanInk,
-                                    checkmarkColor = CleanWhiteBg,
-                                    uncheckedColor = Color(0xFFB5B5C0)
-                                )
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = null,
+                                tint = muted,
+                                modifier = Modifier.size(15.dp)
                             )
                             Text(
-                                "I saved my hash safely",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = CleanMuted
+                                text = "Private login hash",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = muted
                             )
                         }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    generatedHash = onGenerateHash()
+                                    copied = false
+                                },
+                                modifier = Modifier.testTag("rotate_hash_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Regenerate hash",
+                                    tint = ink,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(generatedHash))
+                                    copied = true
+                                },
+                                modifier = Modifier.testTag("copy_hash_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                    contentDescription = if (copied) "Copied" else "Copy hash",
+                                    tint = ink,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = generatedHash,
+                        style = MonoLabelStyle.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.7.sp
+                        ),
+                        color = ink,
+                        modifier = Modifier.padding(end = 10.dp)
+                    )
+                }
 
-                        Button(
-                            onClick = {
-                                val nameToUse = displayName.trim().ifBlank { "Talqent User" }
-                                onCreateOrSave(nameToUse, generatedHash)
-                            },
-                            enabled = savedAck,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                                .testTag("save_hash_button"),
-                            shape = PillShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = CleanInk,
-                                contentColor = CleanWhiteBg,
-                                disabledContainerColor = Color(0xFFE3E3EA),
-                                disabledContentColor = Color(0xFF9A9AA6)
-                            )
-                        ) {
-                            Text(
-                                if (isSignedInRotate) "Save new hash" else "Create account",
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            )
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { savedAck = !savedAck }
+                        .padding(vertical = 2.dp)
+                ) {
+                    Checkbox(
+                        checked = savedAck,
+                        onCheckedChange = { savedAck = it },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = g.brand,
+                            checkmarkColor = g.onBrand,
+                            uncheckedColor = hairline
+                        )
+                    )
+                    Text(
+                        text = if (copied) "Hash copied — keep it safe" else "I saved my hash",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = muted
+                    )
+                }
+
+                Spacer(Modifier.height(12.dp))
+
+                Button(
+                    onClick = {
+                        val nameToUse = displayName.trim().ifBlank { "Talqent User" }
+                        if (!isSignedInRotate && onRegisterLive != null) {
+                            creating = true
+                            onRegisterLive(nameToUse, generatedHash) {
+                                creating = false
+                            }
+                        } else {
+                            onCreateOrSave(nameToUse, generatedHash)
                         }
+                    },
+                    enabled = savedAck && !creating,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("save_hash_button"),
+                    shape = PillShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = g.brand,
+                        contentColor = g.onBrand
+                    )
+                ) {
+                    if (creating) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = g.onBrand
+                        )
+                    } else {
+                        Text(
+                            text = if (isSignedInRotate) "Save hash" else "Sign up",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        )
                     }
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                TextButton(
-                    onClick = onBack,
-                    modifier = Modifier.height(48.dp)
+            if (!isSignedInRotate && onOpenLogin != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(bottom = 8.dp)
                 ) {
                     Text(
-                        text = if (isSignedInRotate) "Back to accounts" else "Already have a hash? Sign in",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        color = CleanInk
+                        text = "Already have a hash?",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = muted
+                    )
+                    TextButton(
+                        onClick = onOpenLogin,
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text(
+                            text = "Log in",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = ink
+                        )
+                    }
+                }
+            } else {
+                TextButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .height(48.dp)
+                ) {
+                    Text(
+                        text = "Back",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = ink
                     )
                 }
             }
@@ -1033,12 +1145,18 @@ fun AppLockScreen(
                 }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(
-                    modifier = Modifier.size(64.dp).clip(CircleShape).background(g.brand.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.Lock, contentDescription = "Locked", tint = g.brand, modifier = Modifier.size(32.dp))
+                val lockMood = when {
+                    error != null -> MascotMood.ERROR
+                    pin.isNotEmpty() -> MascotMood.SHY
+                    else -> MascotMood.IDLE
                 }
+                TalqentAnimatedMascot(
+                    size = 98.dp,
+                    mood = lockMood,
+                    showGroundShadow = true,
+                    enableTapBounce = true,
+                    contentDescription = "Talqent lock status"
+                )
                 Spacer(Modifier.height(14.dp))
                 Text("Talqent Locked", style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.height(6.dp))

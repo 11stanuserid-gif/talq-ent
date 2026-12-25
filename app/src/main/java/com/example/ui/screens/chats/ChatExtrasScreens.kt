@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Drafts
 import androidx.compose.material.icons.rounded.Explore
@@ -68,12 +69,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AdminLogEntry
 import com.example.data.model.BroadcastList
+import com.example.data.model.ChatMessage
 import com.example.data.model.Conversation
 import com.example.data.model.JoinRequest
 import com.example.data.model.ScheduledMessage
@@ -84,10 +88,12 @@ import com.example.ui.components.GlassPanel
 import com.example.ui.components.GlassPill
 import com.example.ui.components.GlassSubHeader
 import com.example.ui.components.TalqentAvatar
+import com.example.ui.components.TalqentEmptyState
 import com.example.ui.theme.AccentSage
 import com.example.ui.theme.AccentSlate
 import com.example.ui.theme.AccentTerracotta
 import com.example.ui.theme.LocalTalqentGlass
+import com.example.ui.theme.MonoLabelStyle
 import com.example.ui.theme.PillShape
 
 /** Screen 5: Archived Chats */
@@ -226,12 +232,17 @@ fun DraftsScreen(
 @Composable
 fun ScheduledMessagesScreen(
     scheduled: List<ScheduledMessage>,
-    onAdd: (String, String, String) -> Unit,
+    conversations: List<Conversation> = emptyList(),
+    onAdd: (String, String, String, String) -> Unit,
     onDelete: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val g = LocalTalqentGlass.current
-    var recipient by remember { mutableStateOf("Aarav Mehta") }
+    val availableChats = remember(conversations) {
+        conversations.filter { !it.archived && !it.hidden && it.kind != "saved" }
+    }
+    var selectedConvId by remember(availableChats) { mutableStateOf(availableChats.firstOrNull()?.id ?: "") }
+    var recipient by remember(availableChats) { mutableStateOf(availableChats.firstOrNull()?.title ?: "") }
     var text by remember { mutableStateOf("") }
     var timeLabel by remember { mutableStateOf("Tomorrow · 9:00 AM") }
     GlassCanvas {
@@ -241,6 +252,29 @@ fun ScheduledMessagesScreen(
                 item {
                     GlassPanel {
                         Text("Schedule a message", style = MaterialTheme.typography.titleMedium)
+                        if (availableChats.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                availableChats.take(8).forEach { c ->
+                                    GlassPill(
+                                        selected = selectedConvId == c.id,
+                                        onClick = {
+                                            selectedConvId = c.id
+                                            recipient = c.title
+                                        }
+                                    ) {
+                                        Text(
+                                            c.title,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (selectedConvId == c.id) g.onBrand else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Spacer(Modifier.height(10.dp))
                         OutlinedTextField(recipient, { recipient = it }, label = { Text("Recipient") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
                         Spacer(Modifier.height(8.dp))
@@ -251,7 +285,7 @@ fun ScheduledMessagesScreen(
                         Button(
                             onClick = {
                                 if (text.isNotBlank()) {
-                                    onAdd(recipient, text, timeLabel)
+                                    onAdd(selectedConvId, recipient.ifBlank { "Chat" }, text, timeLabel)
                                     text = ""
                                 }
                             },
@@ -266,17 +300,29 @@ fun ScheduledMessagesScreen(
                         }
                     }
                 }
-                items(scheduled, key = { it.id.ifBlank { it.hashCode().toString() } }) { item ->
-                    GlassPanel {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(item.recipientName, style = MaterialTheme.typography.titleSmall)
-                                Text(item.scheduledLabel, style = MaterialTheme.typography.labelSmall, color = g.brand)
-                                Spacer(Modifier.height(4.dp))
-                                Text(item.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            IconButton(onClick = { onDelete(item.id) }) {
-                                Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = g.danger)
+                if (scheduled.isEmpty()) {
+                    item {
+                        GlassPanel {
+                            TalqentEmptyState(
+                                icon = Icons.Rounded.ScheduleSend,
+                                title = "No scheduled messages",
+                                subtitle = "Queue a message above to remind yourself to send it later."
+                            )
+                        }
+                    }
+                } else {
+                    items(scheduled, key = { it.id.ifBlank { it.hashCode().toString() } }) { item ->
+                        GlassPanel {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(item.recipientName, style = MaterialTheme.typography.titleSmall)
+                                    Text(item.scheduledLabel, style = MaterialTheme.typography.labelSmall, color = g.brand)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(item.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                IconButton(onClick = { onDelete(item.id) }) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = g.danger)
+                                }
                             }
                         }
                     }
@@ -288,30 +334,52 @@ fun ScheduledMessagesScreen(
 
 /** Screen 49: Starred Messages */
 @Composable
-fun StarredMessagesScreen(onBack: () -> Unit) {
+fun StarredMessagesScreen(
+    starredMessages: List<ChatMessage>,
+    conversations: List<Conversation> = emptyList(),
+    onOpenChat: (String) -> Unit = {},
+    onBack: () -> Unit
+) {
     val g = LocalTalqentGlass.current
-    val starredSamples = listOf(
-        Triple("mujhe", "Audio note attached with the sprint check-in. (0:42)", "11:02"),
-        Triple("Saved Messages", "Obsidian: #0B0B0D · Pure White: #FFFFFF · Glass Frost: #F4F4F5", "09:15"),
-        Triple("Gdg", "Shared the updated Figma tokens and asked to review Contact Info.", "10:08"),
-        Triple("free", "New open-source typography guide is live.", "Yesterday")
-    )
+    val titleByConv = remember(conversations) { conversations.associateBy({ it.id }, { it.title }) }
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
-            GlassSubHeader("Starred Messages", "${starredSamples.size} saved moments", onBack = onBack)
+            GlassSubHeader("Starred Messages", "${starredMessages.size} saved moments", onBack = onBack)
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(starredSamples) { (who, body, time) ->
-                    GlassPanel {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Star, contentDescription = null, tint = g.warning, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(who, style = MaterialTheme.typography.titleSmall)
-                            }
-                            Text(time, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (starredMessages.isEmpty()) {
+                    item {
+                        GlassPanel {
+                            TalqentEmptyState(
+                                icon = Icons.Rounded.Star,
+                                title = "No starred messages",
+                                subtitle = "Long-press any message in a chat and tap Star to keep it here."
+                            )
                         }
-                        Spacer(Modifier.height(6.dp))
-                        Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                } else {
+                    items(starredMessages, key = { it.id }) { msg ->
+                        val who = titleByConv[msg.conversationId]
+                            ?: msg.senderName.ifBlank { "Chat" }
+                        GlassPanel(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { if (msg.conversationId.isNotBlank()) onOpenChat(msg.conversationId) }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.Star, contentDescription = null, tint = g.warning, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(who, style = MaterialTheme.typography.titleSmall)
+                                }
+                                Text(msg.timeLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Spacer(Modifier.height(6.dp))
+                            Text(msg.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                        }
                     }
                 }
             }
@@ -322,14 +390,18 @@ fun StarredMessagesScreen(onBack: () -> Unit) {
 /** Screen 39: New Group */
 @Composable
 fun NewGroupScreen(
-    onCreateGroup: (String, String) -> Unit,
+    conversations: List<Conversation> = emptyList(),
+    onCreateGroup: (String, String, List<String>) -> Unit,
     onBack: () -> Unit
 ) {
     val g = LocalTalqentGlass.current
     var name by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
-    val contacts = listOf("mujhe", "Aarav Mehta", "Priya Sen", "muse", "babu")
-    var selected by remember { mutableStateOf(setOf("mujhe", "Aarav Mehta")) }
+    var memberCodesInput by remember { mutableStateOf("") }
+    val directPeers = remember(conversations) {
+        conversations.filter { it.kind == "direct" && !it.archived && !it.hidden }
+    }
+    var selected by remember { mutableStateOf(emptySet<String>()) }
 
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -340,29 +412,40 @@ fun NewGroupScreen(
                         OutlinedTextField(name, { name = it }, label = { Text("Group name") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("new_group_name_input"), shape = RoundedCornerShape(14.dp))
                         Spacer(Modifier.height(8.dp))
                         OutlinedTextField(description, { description = it }, label = { Text("Topic / description") }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = memberCodesInput,
+                            onValueChange = { memberCodesInput = it },
+                            label = { Text("Invite member codes (optional, comma-separated)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        )
                     }
                 }
-                item {
-                    GlassPanel(contentPadding = PaddingValues(8.dp)) {
-                        contacts.forEachIndexed { idx, person ->
-                            val isSel = selected.contains(person)
-                            Row(
-                                modifier = Modifier.fillMaxWidth().clickable {
-                                    selected = if (isSel) selected - person else selected + person
-                                }.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                TalqentAvatar(person.take(2), if (idx % 2 == 0) "teal" else "terracotta", 42.dp)
-                                Spacer(Modifier.width(12.dp))
-                                Text(person, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                                Box(
-                                    modifier = Modifier.size(26.dp).clip(CircleShape).background(if (isSel) g.brand else g.glassDivider),
-                                    contentAlignment = Alignment.Center
+                if (directPeers.isNotEmpty()) {
+                    item {
+                        GlassPanel(contentPadding = PaddingValues(8.dp)) {
+                            directPeers.forEachIndexed { idx, peer ->
+                                val isSel = selected.contains(peer.id)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        selected = if (isSel) selected - peer.id else selected + peer.id
+                                    }.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (isSel) Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = g.onBrand, modifier = Modifier.size(16.dp))
+                                    TalqentAvatar(peer.avatarInitials.ifBlank { peer.title.take(2) }, peer.avatarTone, 42.dp)
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(peer.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                                    Box(
+                                        modifier = Modifier.size(26.dp).clip(CircleShape).background(if (isSel) g.brand else g.glassDivider),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isSel) Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = g.onBrand, modifier = Modifier.size(16.dp))
+                                    }
                                 }
+                                if (idx < directPeers.lastIndex) GlassDivider()
                             }
-                            if (idx < contacts.lastIndex) GlassDivider()
                         }
                     }
                 }
@@ -370,7 +453,15 @@ fun NewGroupScreen(
                     Button(
                         onClick = {
                             if (name.isNotBlank()) {
-                                onCreateGroup(name.trim(), description.ifBlank { "${selected.size} members" })
+                                val parsedCodes = memberCodesInput
+                                    .split(",", " ")
+                                    .map { it.trim() }
+                                    .filter { it.isNotEmpty() }
+                                onCreateGroup(
+                                    name.trim(),
+                                    description.ifBlank { "${(selected.size + parsedCodes.size).coerceAtLeast(1)} members" },
+                                    parsedCodes
+                                )
                                 onBack()
                             }
                         },
@@ -409,7 +500,7 @@ fun BroadcastListsScreen(
                             Button(
                                 onClick = {
                                     if (newName.isNotBlank()) {
-                                        onAdd(newName, 12L)
+                                        onAdd(newName, 0L)
                                         newName = ""
                                     }
                                 },
@@ -420,16 +511,28 @@ fun BroadcastListsScreen(
                         }
                     }
                 }
-                items(broadcasts, key = { it.id.ifBlank { it.hashCode().toString() } }) { list ->
-                    GlassPanel {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(modifier = Modifier.size(44.dp).clip(CircleShape).background(g.brand.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Campaign, contentDescription = null, tint = g.brand)
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(list.name, style = MaterialTheme.typography.titleSmall)
-                                Text("${list.recipientCount} recipients · ${list.lastMessage}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (broadcasts.isEmpty()) {
+                    item {
+                        GlassPanel {
+                            TalqentEmptyState(
+                                icon = Icons.Rounded.Campaign,
+                                title = "No broadcast lists",
+                                subtitle = "Create a list above to organize announcements for your contacts."
+                            )
+                        }
+                    }
+                } else {
+                    items(broadcasts, key = { it.id.ifBlank { it.hashCode().toString() } }) { list ->
+                        GlassPanel {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(modifier = Modifier.size(44.dp).clip(CircleShape).background(g.brand.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Campaign, contentDescription = null, tint = g.brand)
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(list.name, style = MaterialTheme.typography.titleSmall)
+                                    Text("${list.recipientCount} recipients · ${list.lastMessage}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
@@ -439,44 +542,122 @@ fun BroadcastListsScreen(
     }
 }
 
-/** Screen 21: Discover Channels */
+/** Screen 21: Channels */
 @Composable
 fun DiscoverChannelsScreen(
-    onJoinChannel: (String, String) -> Unit,
-    onOpenStats: () -> Unit,
+    channels: List<Conversation> = emptyList(),
+    onJoinByCode: (String) -> Unit,
+    onCreateChannel: (String, String) -> Unit,
+    onOpenChat: (String) -> Unit,
+    onOpenStats: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val g = LocalTalqentGlass.current
-    val catalog = listOf(
-        Triple("Compose Craft", "18.4K subscribers · Material 3 motion studies", "CC"),
-        Triple("Quiet Tech", "9.2K subscribers · Calm tools & minimal software", "QT"),
-        Triple("Typography Daily", "14.1K subscribers · Inter & monospace pairings", "TD"),
-        Triple("Bengaluru Builders", "5.8K subscribers · Meetups & weekend demos", "BB")
-    )
+    var channelCode by remember { mutableStateOf("") }
+    var newTitle by remember { mutableStateOf("") }
+    var newAbout by remember { mutableStateOf("") }
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
-            GlassSubHeader("Discover Channels", "Curated calm feeds", onBack = onBack)
-            LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(catalog) { (title, sub, initials) ->
+            GlassSubHeader("Channels", "${channels.size} joined", onBack = onBack)
+            LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item {
                     GlassPanel {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TalqentAvatar(initials, "sage", 46.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(title, style = MaterialTheme.typography.titleSmall)
-                                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            GlassPill(onClick = { onJoinChannel(title, sub) }, testTag = "join_${initials.lowercase()}") {
-                                Text("Join", style = MaterialTheme.typography.labelLarge, color = g.brand)
-                            }
+                        Text("Join Channel by Invite Code", style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = channelCode,
+                                onValueChange = { channelCode = it },
+                                placeholder = { Text("Enter channel code") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f).testTag("channel_join_code_input"),
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            Button(
+                                onClick = {
+                                    if (channelCode.isNotBlank()) {
+                                        onJoinByCode(channelCode.trim())
+                                        channelCode = ""
+                                    }
+                                },
+                                enabled = channelCode.isNotBlank(),
+                                modifier = Modifier.height(50.dp).testTag("join_channel_code_btn"),
+                                shape = PillShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = g.brand, contentColor = g.onBrand)
+                            ) { Text("Join") }
                         }
                     }
                 }
                 item {
-                    OutlinedButton(onClick = onOpenStats, modifier = Modifier.fillMaxWidth().height(48.dp), shape = PillShape) {
-                        Icon(Icons.Rounded.Explore, contentDescription = null, tint = g.brand, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Open Channel Stats", color = g.brand)
+                    GlassPanel {
+                        Text("Create Broadcast Channel", style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = newTitle,
+                            onValueChange = { newTitle = it },
+                            label = { Text("Channel name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = newAbout,
+                            onValueChange = { newAbout = it },
+                            label = { Text("Description (optional)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                if (newTitle.isNotBlank()) {
+                                    onCreateChannel(newTitle.trim(), newAbout.trim())
+                                    newTitle = ""
+                                    newAbout = ""
+                                }
+                            },
+                            enabled = newTitle.isNotBlank(),
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("create_channel_btn"),
+                            shape = PillShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = g.brand, contentColor = g.onBrand)
+                        ) { Text("Create Channel") }
+                    }
+                }
+                if (channels.isEmpty()) {
+                    item {
+                        GlassPanel {
+                            TalqentEmptyState(
+                                icon = Icons.Rounded.Explore,
+                                title = "No channels yet",
+                                subtitle = "Join a channel using an invite code or create a broadcast channel above."
+                            )
+                        }
+                    }
+                } else {
+                    items(channels, key = { it.id }) { ch ->
+                        GlassPanel {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TalqentAvatar(ch.avatarInitials.ifBlank { ch.title.take(2) }, ch.avatarTone, 46.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(ch.title, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        ch.subtitle.ifBlank { "${ch.memberCount} members" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                GlassPill(onClick = { onOpenStats(ch.id) }) {
+                                    Text("Stats", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                GlassPill(selected = true, onClick = { onOpenChat(ch.id) }) {
+                                    Text("Open", style = MaterialTheme.typography.labelMedium, color = g.onBrand)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -486,23 +667,39 @@ fun DiscoverChannelsScreen(
 
 /** Screen 13: Channel Stats */
 @Composable
-fun ChannelStatsScreen(title: String, onBack: () -> Unit) {
+fun ChannelStatsScreen(
+    conversation: Conversation? = null,
+    messages: List<ChatMessage> = emptyList(),
+    onBack: () -> Unit
+) {
     val g = LocalTalqentGlass.current
-    val bars = listOf(0.45f, 0.58f, 0.52f, 0.72f, 0.68f, 0.88f, 0.94f)
-    val days = listOf("M", "T", "W", "T", "F", "S", "S")
+    val title = conversation?.title ?: "Channel"
+    val memberCount = conversation?.memberCount ?: 0L
+    val days = remember { listOf("6d", "5d", "4d", "3d", "2d", "1d", "Today") }
+    val bars = remember(messages) {
+        val now = System.currentTimeMillis()
+        val dayMs = 86_400_000L
+        val counts = (6 downTo 0).map { offset ->
+            val start = now - (offset + 1) * dayMs
+            val end = now - offset * dayMs
+            messages.count { it.createdAtMs in start..end }
+        }
+        val peak = (counts.maxOrNull() ?: 0).coerceAtLeast(1)
+        counts.map { c -> if (c == 0) 0.08f else (c.toFloat() / peak.toFloat()).coerceIn(0.12f, 1f) }
+    }
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
             GlassSubHeader("Channel Stats", title, onBack = onBack)
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        StatMiniCard("Subscribers", "1,248", "+8.4%", Modifier.weight(1f))
-                        StatMiniCard("Avg. Reach", "78%", "+3.1%", Modifier.weight(1f))
+                        StatMiniCard("Members", memberCount.toString(), if (conversation?.kind == "channel") "Channel" else "Chat", Modifier.weight(1f))
+                        StatMiniCard("Messages", messages.size.toString(), "Synced history", Modifier.weight(1f))
                     }
                 }
                 item {
                     GlassPanel {
-                        Text("7-day view velocity", style = MaterialTheme.typography.titleMedium)
+                        Text("7-day message activity", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(16.dp))
                         Canvas(modifier = Modifier.fillMaxWidth().height(150.dp)) {
                             val bw = size.width / (bars.size * 1.9f)
@@ -536,7 +733,7 @@ private fun StatMiniCard(label: String, value: String, delta: String, modifier: 
         Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(4.dp))
         Text(value, style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"))
-        Text(delta, style = MaterialTheme.typography.labelMedium, color = g.onlineGreen)
+        Text(delta, style = MaterialTheme.typography.labelMedium, color = g.brand)
     }
 }
 
@@ -552,44 +749,56 @@ fun JoinRequestsScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             GlassSubHeader("Join Requests", "${requests.count { it.status == "pending" }} pending", onBack = onBack)
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(requests, key = { it.id.ifBlank { it.hashCode().toString() } }) { req ->
-                    GlassPanel {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TalqentAvatar(req.applicantName.take(2), "teal", 44.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(req.applicantName, style = MaterialTheme.typography.titleSmall)
-                                Text("${req.handle} · ${req.channelName}", style = MaterialTheme.typography.labelSmall, color = g.brand)
-                            }
-                            if (req.status != "pending") {
-                                Text(req.status.uppercase(), style = MaterialTheme.typography.labelSmall, color = if (req.status == "approved") g.onlineGreen else g.danger)
-                            }
+                if (requests.isEmpty()) {
+                    item {
+                        GlassPanel {
+                            TalqentEmptyState(
+                                icon = Icons.Rounded.GroupAdd,
+                                title = "No pending join requests",
+                                subtitle = "Requests for approval-gated groups will appear here."
+                            )
                         }
-                        if (req.note.isNotBlank()) {
-                            Spacer(Modifier.height(6.dp))
-                            Text(req.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (req.status == "pending") {
-                            Spacer(Modifier.height(10.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Button(
-                                    onClick = { onDecision(req.id, req.applicantName, "approved") },
-                                    modifier = Modifier.weight(1f).height(48.dp).testTag("approve_${req.id}"),
-                                    shape = PillShape,
-                                    colors = ButtonDefaults.buttonColors(containerColor = g.brand, contentColor = g.onBrand)
-                                ) {
-                                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Approve")
+                    }
+                } else {
+                    items(requests, key = { it.id.ifBlank { it.hashCode().toString() } }) { req ->
+                        GlassPanel {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TalqentAvatar(req.applicantName.take(2), "teal", 44.dp)
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(req.applicantName, style = MaterialTheme.typography.titleSmall)
+                                    Text("${req.handle} · ${req.channelName}", style = MaterialTheme.typography.labelSmall, color = g.brand)
                                 }
-                                OutlinedButton(
-                                    onClick = { onDecision(req.id, req.applicantName, "declined") },
-                                    modifier = Modifier.weight(1f).height(48.dp).testTag("decline_${req.id}"),
-                                    shape = PillShape
-                                ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Decline")
+                                if (req.status != "pending") {
+                                    Text(req.status.uppercase(), style = MaterialTheme.typography.labelSmall, color = if (req.status == "approved") g.onlineGreen else g.danger)
+                                }
+                            }
+                            if (req.note.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                Text(req.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (req.status == "pending") {
+                                Spacer(Modifier.height(10.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(
+                                        onClick = { onDecision(req.id, req.applicantName, "approved") },
+                                        modifier = Modifier.weight(1f).height(48.dp).testTag("approve_${req.id}"),
+                                        shape = PillShape,
+                                        colors = ButtonDefaults.buttonColors(containerColor = g.brand, contentColor = g.onBrand)
+                                    ) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Approve")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onDecision(req.id, req.applicantName, "declined") },
+                                        modifier = Modifier.weight(1f).height(48.dp).testTag("decline_${req.id}"),
+                                        shape = PillShape
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Decline")
+                                    }
                                 }
                             }
                         }
@@ -608,21 +817,33 @@ fun AdminLogScreen(logs: List<AdminLogEntry>, onBack: () -> Unit) {
         Column(modifier = Modifier.fillMaxSize()) {
             GlassSubHeader("Admin Log", "Append-only moderation trail", onBack = onBack)
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(logs, key = { it.id.ifBlank { it.hashCode().toString() } }) { entry ->
-                    val tint = when (entry.severity) {
-                        "security" -> g.brand
-                        "warning" -> g.warning
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                if (logs.isEmpty()) {
+                    item {
+                        GlassPanel {
+                            TalqentEmptyState(
+                                icon = Icons.Rounded.Security,
+                                title = "No moderation events",
+                                subtitle = "Group approvals, removals, and role updates appear here."
+                            )
+                        }
                     }
-                    GlassPanel {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Security, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(entry.action, style = MaterialTheme.typography.titleSmall)
-                                Text("${entry.actor} · ${entry.target}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    items(logs, key = { it.id.ifBlank { it.hashCode().toString() } }) { entry ->
+                        val tint = when (entry.severity) {
+                            "security" -> g.brand
+                            "warning" -> g.warning
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        GlassPanel {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.Security, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(entry.action, style = MaterialTheme.typography.titleSmall)
+                                    Text("${entry.actor} · ${entry.target}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(entry.timeLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text(entry.timeLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -631,48 +852,121 @@ fun AdminLogScreen(logs: List<AdminLogEntry>, onBack: () -> Unit) {
     }
 }
 
-/** Screen 16: Connect Nearby */
+/** Screen 16: Connect by Code or @username */
 @Composable
-fun ConnectNearbyScreen(onConnect: (String) -> Unit, onBack: () -> Unit) {
+fun ConnectNearbyScreen(
+    myAgentCode: String = "",
+    myHandle: String = "",
+    onConnectByCode: (String) -> Unit,
+    onJoinGroupByCode: (String) -> Unit,
+    onCopyNotice: (String) -> Unit = {},
+    onBack: () -> Unit
+) {
     val g = LocalTalqentGlass.current
+    val clipboard = LocalClipboardManager.current
+    var targetCode by remember { mutableStateOf("") }
     val pulse by rememberInfiniteTransition(label = "radar").animateFloat(
         initialValue = 0.25f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
         label = "pulse"
     )
-    val nearby = listOf(
-        Triple("Devendra Rao", "@dev_r · 8m away", "DR"),
-        Triple("Sana Kapoor", "@sana_k · 19m away", "SK")
-    )
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
-            GlassSubHeader("Connect Nearby", "Local proximity discovery", onBack = onBack)
-            Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(modifier = Modifier.size(210.dp), contentAlignment = Alignment.Center) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val r = size.minDimension / 2f
-                        drawCircle(color = g.brand.copy(alpha = 0.10f), radius = r)
-                        drawCircle(color = g.brand.copy(alpha = (1f - pulse) * 0.45f), radius = r * pulse, style = Stroke(4f))
-                        drawCircle(color = g.brand.copy(alpha = 0.25f), radius = r * 0.58f, style = Stroke(2f))
-                    }
-                    Box(modifier = Modifier.size(62.dp).clip(CircleShape).background(g.brand), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Radar, contentDescription = "Scanning", tint = g.onBrand, modifier = Modifier.size(30.dp))
+            GlassSubHeader("Connect", "Direct agent code or @username", onBack = onBack)
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                item {
+                    GlassPanel(modifier = Modifier.fillMaxWidth()) {
+                        Text("Connect via Code or @username", style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = targetCode,
+                            onValueChange = { targetCode = it },
+                            placeholder = { Text("Enter agent code, @username, or group code") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("connect_code_input"),
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (targetCode.isNotBlank()) {
+                                        onConnectByCode(targetCode.trim())
+                                        targetCode = ""
+                                    }
+                                },
+                                enabled = targetCode.isNotBlank(),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("connect_direct_code_btn"),
+                                shape = PillShape,
+                                colors = ButtonDefaults.buttonColors(containerColor = g.brand, contentColor = g.onBrand)
+                            ) {
+                                Text("Open Chat")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    if (targetCode.isNotBlank()) {
+                                        onJoinGroupByCode(targetCode.trim())
+                                        targetCode = ""
+                                    }
+                                },
+                                enabled = targetCode.isNotBlank(),
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("join_group_code_btn"),
+                                shape = PillShape
+                            ) {
+                                Text("Join Group")
+                            }
+                        }
                     }
                 }
-                Text("Scanning nearby Talqent peers...", style = MaterialTheme.typography.titleMedium)
-                nearby.forEach { (name, meta, init) ->
-                    GlassPanel(modifier = Modifier.fillMaxWidth()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TalqentAvatar(init, "teal", 44.dp, online = true)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(name, style = MaterialTheme.typography.titleSmall)
-                                Text(meta, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (myAgentCode.isNotBlank() || myHandle.isNotBlank()) {
+                    item {
+                        GlassPanel(modifier = Modifier.fillMaxWidth()) {
+                            Text("Your Connect Details", style = MaterialTheme.typography.titleSmall)
+                            Spacer(Modifier.height(6.dp))
+                            if (myAgentCode.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Agent Code", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(myAgentCode, style = MonoLabelStyle, color = g.brand)
+                                    }
+                                    IconButton(onClick = {
+                                        clipboard.setText(AnnotatedString(myAgentCode))
+                                        onCopyNotice("Agent code copied")
+                                    }) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy agent code", tint = g.brand)
+                                    }
+                                }
                             }
-                            GlassPill(onClick = { onConnect(name) }, testTag = "connect_${init.lowercase()}") {
-                                Text("Wave", style = MaterialTheme.typography.labelLarge, color = g.brand)
+                            if (myHandle.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text("Username: $myHandle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                        }
+                    }
+                }
+                item {
+                    Box(modifier = Modifier.size(160.dp), contentAlignment = Alignment.Center) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val r = size.minDimension / 2f
+                            drawCircle(color = g.brand.copy(alpha = 0.10f), radius = r)
+                            drawCircle(color = g.brand.copy(alpha = (1f - pulse) * 0.45f), radius = r * pulse, style = Stroke(4f))
+                            drawCircle(color = g.brand.copy(alpha = 0.25f), radius = r * 0.58f, style = Stroke(2f))
+                        }
+                        Box(modifier = Modifier.size(56.dp).clip(CircleShape).background(g.brand), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Radar, contentDescription = "Live Talqent directory", tint = g.onBrand, modifier = Modifier.size(26.dp))
                         }
                     }
                 }
@@ -789,21 +1083,33 @@ fun StatusScreen(
                         }
                     }
                 }
-                items(statuses, key = { it.id.ifBlank { it.hashCode().toString() } }) { st ->
-                    GlassPanel(modifier = Modifier.fillMaxWidth().clickable {
-                        onMarkViewed(st.id)
-                        activePost = st
-                    }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TalqentAvatar(st.avatarInitials, st.avatarTone, 46.dp, frameStyle = if (st.viewed) "none" else "teal_ring")
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(st.authorName, style = MaterialTheme.typography.titleSmall)
-                                Text(st.timeLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                if (statuses.isEmpty()) {
+                    item {
+                        GlassPanel {
+                            TalqentEmptyState(
+                                icon = Icons.Rounded.Add,
+                                title = "No status notes yet",
+                                subtitle = "Tap + to publish a short note."
+                            )
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Text(st.caption, style = MaterialTheme.typography.bodyMedium)
+                    }
+                } else {
+                    items(statuses, key = { it.id.ifBlank { it.hashCode().toString() } }) { st ->
+                        GlassPanel(modifier = Modifier.fillMaxWidth().clickable {
+                            onMarkViewed(st.id)
+                            activePost = st
+                        }) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TalqentAvatar(st.avatarInitials, st.avatarTone, 46.dp, frameStyle = if (st.viewed) "none" else "teal_ring")
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(st.authorName, style = MaterialTheme.typography.titleSmall)
+                                    Text(st.timeLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            Text(st.caption, style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
                 }
             }
