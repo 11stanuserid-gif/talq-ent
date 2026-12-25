@@ -138,7 +138,6 @@ import androidx.compose.foundation.text.ClickableText
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalUriHandler
 import com.example.data.remote.BackendAppVersion
-import com.example.ui.components.AppUpdateBanner
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.ChatAiToolsDialog
 import com.example.ui.components.isUpdateAvailable
@@ -170,6 +169,7 @@ import com.example.ui.components.TalqentAnimatedMascot
 import com.example.ui.components.TalqentAvatar
 import com.example.ui.components.TalqentEmptyState
 import com.example.ui.components.TalqentFilterChip
+import com.example.ui.components.TalqentMascotState
 import com.example.ui.components.VoiceRecorderBar
 import com.example.ui.components.liquidTouch
 import com.example.ui.components.rememberDebouncedText
@@ -196,16 +196,15 @@ fun ChatsScreen(
     onToggleRead: (String, Boolean) -> Unit = { _, _ -> },
     backendVersion: BackendAppVersion? = null,
     checkingUpdate: Boolean = false,
-    onCheckUpdate: () -> Unit = {}
+    onCheckUpdate: () -> Unit = {},
+    onRetry: () -> Unit = {}
 ) {
     val g = LocalTalqentGlass.current
     val context = LocalContext.current
     var menuExpanded by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
-    var bannerDismissedForCode by remember { mutableIntStateOf(-1) }
     val installedVersion = rememberInstalledAppVersion()
     val hasUpdate = isUpdateAvailable(installedVersion, backendVersion)
-    val showBanner = hasUpdate && backendVersion != null && bannerDismissedForCode != backendVersion.code
 
     if (showUpdateDialog) {
         AppUpdateDialog(
@@ -246,23 +245,18 @@ fun ChatsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            IconButton(
-                                onClick = {
-                                    if (backendVersion == null && !checkingUpdate) {
-                                        onCheckUpdate()
-                                    }
-                                    showUpdateDialog = true
-                                },
-                                modifier = Modifier.testTag("header_update_btn")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        Icons.Rounded.SystemUpdate,
-                                        contentDescription = if (hasUpdate) "App update available" else "Check for app updates",
-                                        tint = if (hasUpdate) g.brand else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(21.dp)
-                                    )
-                                    if (hasUpdate) {
+                            if (hasUpdate) {
+                                IconButton(
+                                    onClick = { showUpdateDialog = true },
+                                    modifier = Modifier.testTag("header_update_btn")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Rounded.SystemUpdate,
+                                            contentDescription = "App update available",
+                                            tint = g.brand,
+                                            modifier = Modifier.size(21.dp)
+                                        )
                                         Box(
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
@@ -378,23 +372,6 @@ fun ChatsScreen(
                 )
             }
 
-            // In-app update banner (shown automatically whenever backend has a newer release)
-            AnimatedVisibility(visible = showBanner) {
-                if (backendVersion != null) {
-                    ResponsiveGlassContainer(
-                        maxWidth = 640.dp,
-                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp)
-                    ) {
-                        AppUpdateBanner(
-                            remote = backendVersion,
-                            onOpenDetails = { showUpdateDialog = true },
-                            onUpdateClick = { launchAppUpdate(context, backendVersion) },
-                            onDismiss = { bannerDismissedForCode = backendVersion.code }
-                        )
-                    }
-                }
-            }
-
             // Full-Height Frosted Glass Conversation Card (responsive width + skeleton + stable keys)
             when (conversationsState) {
                 is UiState.Loading -> {
@@ -418,19 +395,25 @@ fun ChatsScreen(
                         maxWidth = 640.dp,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Box(
+                        GlassPanel(
+                            cornerRadius = 24.dp,
+                            contentPadding = PaddingValues(0.dp),
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center
+                                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 14.dp)
                         ) {
-                            GlassPanel {
-                                Text("Unable to load chats", style = MaterialTheme.typography.titleMedium)
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    conversationsState.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(bottom = 96.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                TalqentMascotState(
+                                    mood = MascotMood.ERROR,
+                                    title = "Couldn't load chats",
+                                    subtitle = conversationsState.message.ifBlank { "Check your connection and try again." },
+                                    actionLabel = "Retry",
+                                    onAction = onRetry
                                 )
                             }
                         }
@@ -472,34 +455,22 @@ fun ChatsScreen(
                             ) {
                                 if (visible.isEmpty()) {
                                     item(key = "chats_empty_state") {
-                                        Column(
-                                            modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            TalqentAnimatedMascot(
-                                                size = 112.dp,
-                                                mood = MascotMood.IDLE,
-                                                showSpeedStreaks = true,
-                                                enableFlightLoop = false,
-                                                showGroundShadow = true,
-                                                enableTapBounce = true,
-                                                contentDescription = "Talqent"
-                                            )
-                                            TalqentEmptyState(
-                                                icon = Icons.Outlined.ChatBubbleOutline,
-                                                title = "No chats yet",
-                                                subtitle = if (activeFilter != "all") {
-                                                    "Clear your filter to see all conversations."
-                                                } else {
-                                                    "Connect with an agent code, @username, or join a group to start messaging."
-                                                },
-                                                actionLabel = if (activeFilter != "all") "Reset filter" else "Connect by Code",
-                                                onAction = {
-                                                    if (activeFilter != "all") onFilterChange("all")
-                                                    else onNavigate(TalqentRoutes.CONNECT_NEARBY)
-                                                }
-                                            )
-                                        }
+                                        TalqentMascotState(
+                                            mood = if (activeFilter != "all") MascotMood.CURIOUS else MascotMood.QUIET,
+                                            title = if (activeFilter != "all") "No matching chats" else "All quiet here",
+                                            subtitle = if (activeFilter != "all") {
+                                                "No conversations in this filter right now."
+                                            } else {
+                                                "Connect with an agent code, @username, or join a group to start messaging."
+                                            },
+                                            actionLabel = if (activeFilter != "all") "Show all" else "Connect by Code",
+                                            onAction = {
+                                                if (activeFilter != "all") onFilterChange("all")
+                                                else onNavigate(TalqentRoutes.CONNECT_NEARBY)
+                                            },
+                                            mascotSize = 92.dp,
+                                            modifier = Modifier.padding(top = 24.dp)
+                                        )
                                     }
                                 } else {
                                     items(

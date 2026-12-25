@@ -86,6 +86,7 @@ import com.example.ui.components.TalqentAnimatedMascot
 import com.example.ui.components.TalqentAvatar
 import com.example.ui.components.TalqentEmptyState
 import com.example.ui.components.TalqentFilterChip
+import com.example.ui.components.TalqentMascotState
 import com.example.ui.components.liquidTouch
 import com.example.ui.components.rememberDebouncedText
 import com.example.ui.theme.LocalTalqentGlass
@@ -370,28 +371,26 @@ fun CallsScreen(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                     ) {
                         if (filtered.isEmpty()) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                TalqentAnimatedMascot(
-                                    size = 96.dp,
-                                    mood = MascotMood.IDLE,
-                                    showGroundShadow = true,
-                                    enableTapBounce = true,
-                                    contentDescription = "Talqent"
-                                )
-                                TalqentEmptyState(
-                                    icon = Icons.Rounded.Call,
-                                    title = "No calls found",
-                                    subtitle = "Try another search or reset your call filter.",
-                                    actionLabel = if (searchQuery.isNotBlank() || filter != "all") "Reset filters" else null,
-                                    onAction = {
+                            val isFiltering = searchQuery.isNotBlank() || filter != "all"
+                            TalqentMascotState(
+                                mood = if (isFiltering) MascotMood.CURIOUS else MascotMood.QUIET,
+                                title = if (isFiltering) "No matching calls" else "No calls yet",
+                                subtitle = if (isFiltering) {
+                                    "Try another name or clear your call filter."
+                                } else {
+                                    "Your voice and video calls will appear cleanly here."
+                                },
+                                actionLabel = if (isFiltering) "Reset filters" else "Open dialpad",
+                                onAction = {
+                                    if (isFiltering) {
                                         searchQuery = ""
                                         filter = "all"
+                                    } else {
+                                        onOpenDialpad()
                                     }
-                                )
-                            }
+                                },
+                                mascotSize = 88.dp
+                            )
                         } else {
                             if (todayCalls.isNotEmpty()) {
                                 Text(
@@ -960,10 +959,10 @@ fun VideoScreen(
                 )
             }
 
-            // Frosted Glass Video Rooms & Recent List (single card with Upcoming + Recent)
+            // Frosted Glass Video Rooms & Recent List (unified layout without dock overlap or icon clipping)
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 112.dp)
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 124.dp)
             ) {
                 item {
                     ResponsiveGlassContainer(maxWidth = 640.dp) {
@@ -971,6 +970,17 @@ fun VideoScreen(
                         cornerRadius = 24.dp,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                     ) {
+                        val bothEmptyInAll = filter == "all" && meetings.isEmpty() && videoCalls.isEmpty()
+                        if (bothEmptyInAll) {
+                            TalqentMascotState(
+                                mood = MascotMood.QUIET,
+                                title = "No rooms or video calls yet",
+                                subtitle = "Start a new room above or schedule one for later.",
+                                actionLabel = "Schedule room",
+                                onAction = onOpenScheduleMeeting,
+                                mascotSize = 86.dp
+                            )
+                        } else {
                         if (filter != "recent") {
                             Row(
                                 modifier = Modifier
@@ -994,12 +1004,13 @@ fun VideoScreen(
                                 )
                             }
                             if (meetings.isEmpty()) {
-                                TalqentEmptyState(
-                                    icon = Icons.Rounded.Videocam,
+                                TalqentMascotState(
+                                    mood = MascotMood.CURIOUS,
                                     title = "No scheduled rooms",
                                     subtitle = "Create a room or schedule one for later.",
                                     actionLabel = "Schedule room",
-                                    onAction = onOpenScheduleMeeting
+                                    onAction = onOpenScheduleMeeting,
+                                    mascotSize = 82.dp
                                 )
                             } else {
                                 meetings.forEachIndexed { idx, m ->
@@ -1071,10 +1082,11 @@ fun VideoScreen(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                             )
                             if (videoCalls.isEmpty()) {
-                                TalqentEmptyState(
-                                    icon = Icons.Rounded.Videocam,
+                                TalqentMascotState(
+                                    mood = MascotMood.QUIET,
                                     title = "No recent video calls",
-                                    subtitle = "Start a new room or video call from a chat to see history here."
+                                    subtitle = "Start a new room or video call from a chat to see history here.",
+                                    mascotSize = 80.dp
                                 )
                             } else {
                                 videoCalls.forEachIndexed { idx, r ->
@@ -1116,6 +1128,7 @@ fun VideoScreen(
                                     if (idx < videoCalls.lastIndex) GlassDivider()
                                 }
                             }
+                        }
                         }
                     }
                     }

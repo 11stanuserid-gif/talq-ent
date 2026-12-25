@@ -8,6 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -43,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -52,11 +55,14 @@ import androidx.navigation.navArgument
 import com.example.data.local.LocalTalqentStore
 import com.example.data.model.UiState
 import com.example.data.repository.TalqentAiRepository
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.FloatingGlassDock
 import com.example.ui.components.GlassCanvas
 import com.example.ui.components.GlassPanel
 import com.example.ui.components.InAppNotificationBanner
 import com.example.ui.components.TalqentEmptyState
+import com.example.ui.components.launchAppUpdate
+import com.example.ui.components.rememberInstalledAppVersion
 import com.example.ui.navigation.TalqentRoutes
 import com.example.ui.theme.AccentSage
 import com.example.ui.theme.AccentTerracotta
@@ -257,6 +263,7 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
     val backendHealth by vm.backendHealth.collectAsStateWithLifecycle()
     val backendVersion by vm.backendVersion.collectAsStateWithLifecycle()
     val checkingUpdate by vm.checkingUpdate.collectAsStateWithLifecycle()
+    val autoUpdatePrompt by vm.autoUpdatePrompt.collectAsStateWithLifecycle()
     val wsConnected by vm.wsConnected.collectAsStateWithLifecycle()
     val remoteAgentCode by vm.remoteAgentCode.collectAsStateWithLifecycle()
     val featureFlags by vm.featureFlags.collectAsStateWithLifecycle()
@@ -308,12 +315,31 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
             }
         }
 
-        val showDock = currentRoute in setOf(
-            TalqentRoutes.CHATS,
-            TalqentRoutes.CALLS,
-            TalqentRoutes.VIDEO,
-            TalqentRoutes.PROFILE
-        )
+        val primaryTabsSet = remember {
+            setOf(
+                TalqentRoutes.CHATS,
+                TalqentRoutes.CALLS,
+                TalqentRoutes.VIDEO,
+                TalqentRoutes.PROFILE
+            )
+        }
+        val showDock = currentRoute in primaryTabsSet
+        val rootContext = LocalContext.current
+        val installedVersion = rememberInstalledAppVersion()
+
+        if (autoUpdatePrompt != null) {
+            AppUpdateDialog(
+                installed = installedVersion,
+                remote = autoUpdatePrompt,
+                checking = checkingUpdate,
+                onCheckAgain = { vm.checkForAppUpdate(manual = true) },
+                onUpdateNow = { remote ->
+                    launchAppUpdate(rootContext, remote)
+                    vm.dismissAutoUpdatePrompt()
+                },
+                onDismiss = { vm.dismissAutoUpdatePrompt() }
+            )
+        }
 
         Box(modifier = Modifier.fillMaxSize()) {
             NavHost(
@@ -321,20 +347,28 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                 startDestination = TalqentRoutes.CHATS,
                 modifier = Modifier.fillMaxSize(),
                 enterTransition = {
-                    slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 6 } +
-                        fadeIn(tween(140))
+                    val isTabSwitch = initialState.destination.route in primaryTabsSet &&
+                        targetState.destination.route in primaryTabsSet
+                    if (isTabSwitch) EnterTransition.None
+                    else slideInHorizontally(tween(170, easing = FastOutSlowInEasing)) { it / 6 } + fadeIn(tween(130))
                 },
                 exitTransition = {
-                    slideOutHorizontally(tween(160, easing = FastOutSlowInEasing)) { -it / 12 } +
-                        fadeOut(tween(110))
+                    val isTabSwitch = initialState.destination.route in primaryTabsSet &&
+                        targetState.destination.route in primaryTabsSet
+                    if (isTabSwitch) ExitTransition.None
+                    else slideOutHorizontally(tween(150, easing = FastOutSlowInEasing)) { -it / 12 } + fadeOut(tween(100))
                 },
                 popEnterTransition = {
-                    slideInHorizontally(tween(175, easing = FastOutSlowInEasing)) { -it / 12 } +
-                        fadeIn(tween(130))
+                    val isTabSwitch = initialState.destination.route in primaryTabsSet &&
+                        targetState.destination.route in primaryTabsSet
+                    if (isTabSwitch) EnterTransition.None
+                    else slideInHorizontally(tween(165, easing = FastOutSlowInEasing)) { -it / 12 } + fadeIn(tween(120))
                 },
                 popExitTransition = {
-                    slideOutHorizontally(tween(155, easing = FastOutSlowInEasing)) { it / 6 } +
-                        fadeOut(tween(110))
+                    val isTabSwitch = initialState.destination.route in primaryTabsSet &&
+                        targetState.destination.route in primaryTabsSet
+                    if (isTabSwitch) ExitTransition.None
+                    else slideOutHorizontally(tween(145, easing = FastOutSlowInEasing)) { it / 6 } + fadeOut(tween(100))
                 }
             ) {
                 // Primary 4 Tabs
@@ -367,7 +401,8 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                                         onNavigate = { route -> navController.navigate(route) },
                                         backendVersion = backendVersion,
                                         checkingUpdate = checkingUpdate,
-                                        onCheckUpdate = { vm.checkForAppUpdate(manual = true) }
+                                        onCheckUpdate = { vm.checkForAppUpdate(manual = true) },
+                                        onRetry = { vm.syncRemoteChats() }
                                     )
                                 }
                                 Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(g.glassDivider))
@@ -451,7 +486,8 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                                 onNavigate = { route -> navController.navigate(route) },
                                 backendVersion = backendVersion,
                                 checkingUpdate = checkingUpdate,
-                                onCheckUpdate = { vm.checkForAppUpdate(manual = true) }
+                                onCheckUpdate = { vm.checkForAppUpdate(manual = true) },
+                                onRetry = { vm.syncRemoteChats() }
                             )
                         }
                     }
@@ -469,9 +505,10 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                     )
                 }
                 composable(TalqentRoutes.VIDEO) {
+                    val videoCalls = remember(calls) { calls.filter { it.mediaType == "video" } }
                     VideoScreen(
                         meetings = meetings,
-                        videoCalls = calls.filter { it.mediaType == "video" },
+                        videoCalls = videoCalls,
                         onJoinRoom = { room -> navController.navigate(TalqentRoutes.groupCall(room)) },
                         onOpenMeetings = { navController.navigate(TalqentRoutes.MEETINGS) },
                         onOpenScheduleMeeting = { navController.navigate(TalqentRoutes.SCHEDULE_MEETING) }

@@ -191,7 +191,7 @@ fun TalqentEmptyState(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 48.dp),
+            .padding(horizontal = 24.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -210,6 +210,63 @@ fun TalqentEmptyState(
                 modifier = Modifier.size(26.dp)
             )
         }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        if (!actionLabel.isNullOrBlank() && onAction != null) {
+            Spacer(Modifier.height(4.dp))
+            GlassPill(
+                onClick = onAction,
+                testTag = "empty_state_action_btn"
+            ) {
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = g.brand
+                )
+            }
+        }
+    }
+}
+
+/** Clean character-led empty / error state without duplicate circular icon clutter. */
+@Composable
+fun TalqentMascotState(
+    mood: MascotMood,
+    title: String,
+    subtitle: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    mascotSize: androidx.compose.ui.unit.Dp = 88.dp,
+    modifier: Modifier = Modifier
+) {
+    val g = LocalTalqentGlass.current
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 22.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        TalqentAnimatedMascot(
+            size = mascotSize,
+            mood = mood,
+            showSpeedStreaks = false,
+            enableFlightLoop = false,
+            showGroundShadow = true,
+            enableTapBounce = true,
+            contentDescription = title
+        )
+        Spacer(Modifier.height(2.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.titleSmall,

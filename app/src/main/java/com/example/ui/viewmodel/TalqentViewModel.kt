@@ -70,6 +70,9 @@ class TalqentViewModel(
     private val _checkingUpdate = MutableStateFlow(false)
     val checkingUpdate: StateFlow<Boolean> = _checkingUpdate.asStateFlow()
 
+    private val _autoUpdatePrompt = MutableStateFlow<BackendAppVersion?>(null)
+    val autoUpdatePrompt: StateFlow<BackendAppVersion?> = _autoUpdatePrompt.asStateFlow()
+
     private val _wsConnected = MutableStateFlow(false)
     val wsConnected: StateFlow<Boolean> = _wsConnected.asStateFlow()
 
@@ -263,9 +266,20 @@ class TalqentViewModel(
             when (val res = apiClient.getAppVersion()) {
                 is ApiResult.Ok -> {
                     _backendVersion.value = res.value
+                    val hasPending = res.value.url.isNotBlank() &&
+                        res.value.code.toLong() > store.getInstalledVersionCode()
+                    if (!hasPending) {
+                        _autoUpdatePrompt.value = null
+                    } else if (!manual && store.consumeAutoUpdatePrompt(res.value.code)) {
+                        _autoUpdatePrompt.value = res.value
+                    }
                     if (manual) {
                         val ver = res.value.name.ifBlank { res.value.code.toString() }
-                        _toastMessage.value = "Latest release on server: v$ver"
+                        _toastMessage.value = if (hasPending) {
+                            "Update available: v$ver"
+                        } else {
+                            "You're on the latest version (v$ver)"
+                        }
                     }
                 }
                 is ApiResult.Err -> {
@@ -276,6 +290,10 @@ class TalqentViewModel(
             }
             _checkingUpdate.value = false
         }
+    }
+
+    fun dismissAutoUpdatePrompt() {
+        _autoUpdatePrompt.value = null
     }
 
     private fun connectBackendSession(hash: String) {

@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import com.example.data.model.AdminLogEntry
 import com.example.data.model.AiMessage
@@ -49,6 +50,7 @@ data class AccountSnapshot(
 
 class LocalTalqentStore(private val context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private var openSeqRecordedForProcess = false
 
     init {
         purgeLegacyDemoIfNeeded()
@@ -410,6 +412,49 @@ class LocalTalqentStore(private val context: Context) {
 
     fun parseSnapshotJson(rawJson: String): AccountSnapshot? =
         runCatching { decodeSnapshot(JSONObject(rawJson)) }.getOrNull()
+
+    fun getInstalledVersionCode(): Long = runCatching {
+        val pm = context.applicationContext.packageManager
+        val pkg = context.applicationContext.packageName
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(pkg, 0)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode
+        else @Suppress("DEPRECATION") info.versionCode.toLong()
+    }.getOrDefault(1L)
+
+    /**
+     * Limits auto-update popups to 1-2 times across multiple app launches per version code
+     * so opening the app never spams the user repeatedly.
+     */
+    fun consumeAutoUpdatePrompt(remoteVersionCode: Int): Boolean {
+        if (remoteVersionCode <= 0) return false
+        var openSeq = prefs.getInt("upd_open_seq", 0)
+        if (!openSeqRecordedForProcess) {
+            openSeq += 1
+            openSeqRecordedForProcess = true
+            prefs.edit().putInt("upd_open_seq", openSeq).apply()
+        }
+        val countKey = "upd_prompt_cnt_$remoteVersionCode"
+        val seqKey = "upd_prompt_seq_$remoteVersionCode"
+        val shownCount = prefs.getInt(countKey, 0)
+        val lastShownSeq = prefs.getInt(seqKey, 0)
+        val shouldShow = when {
+            shownCount == 0 -> true
+            shownCount == 1 && (openSeq - lastShownSeq) >= 3 -> true
+            else -> false
+        }
+        if (shouldShow) {
+            prefs.edit()
+                .putInt(countKey, shownCount + 1)
+                .putInt(seqKey, openSeq)
+                .apply()
+        }
+        return shouldShow
+    }
 
     companion object {
         fun nowLabel(): String = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())

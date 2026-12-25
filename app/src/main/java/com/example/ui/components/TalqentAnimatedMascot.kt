@@ -77,8 +77,14 @@ enum class MascotMood {
     /** Cozy low tuck, closed shy eyes `( ˘ ˘ )`, soft blush glow (masked hash / secret PIN). */
     SHY,
 
-    /** Whip-lag recoil shake with secondary eye follow-through, wincing `> <` eyes. */
+    /** Whip-lag recoil shake with secondary eye follow-through, wincing `> <` eyes, & alert badge. */
     ERROR,
+
+    /** Curious side-tilt, scanning eyes, & subtle `?` glass pill for empty search / filter states. */
+    CURIOUS,
+
+    /** Calm resting float with peaceful curved eyes & subtle quiet dot/z accent for empty inboxes. */
+    QUIET,
 
     /** High-speed message-sender dash with matched spline ribbon wake & curved return loop. */
     SEND_DASH
@@ -365,11 +371,22 @@ fun TalqentAnimatedMascot(
         if (showSpeedStreaks) 0.56f else 0f,
         if (mood == MascotMood.SEND_DASH) 0.72f else 0f
     )
-    val speedMul = (if (mood == MascotMood.THINKING) 2.0f else if (mood == MascotMood.SHY) 0.65f else 1.0f) + effectiveSpeed * 2.1f
+    val speedMul = (when (mood) {
+        MascotMood.THINKING -> 2.0f
+        MascotMood.CURIOUS -> 1.15f
+        MascotMood.SHY, MascotMood.QUIET -> 0.62f
+        else -> 1.0f
+    }) + effectiveSpeed * 2.1f
     val t = if (reduceMotion) 0f else timeSec * speedMul
-    val lissajousX = if (reduceMotion) 0f else sin(t * 1.15f) * 0.026f
-    val lissajousY = if (reduceMotion) 0f else sin(t * 2.30f + 0.5f) * 0.032f
-    val swayDeg = if (reduceMotion) 0f else cos(t * 1.15f) * (if (mood == MascotMood.THINKING) 7.2f else 3.4f)
+    val lissajousX = if (reduceMotion) 0f else sin(t * 1.15f) * (if (mood == MascotMood.QUIET) 0.016f else 0.026f)
+    val lissajousY = if (reduceMotion) 0f else sin(t * 2.30f + 0.5f) * (if (mood == MascotMood.QUIET) 0.022f else 0.032f)
+    val swayDeg = if (reduceMotion) 0f else when (mood) {
+        MascotMood.THINKING -> cos(t * 1.15f) * 7.2f
+        MascotMood.CURIOUS -> -6.5f + cos(t * 1.05f) * 4.2f
+        MascotMood.ERROR -> -5.5f + sin(t * 1.4f) * 2.0f
+        MascotMood.QUIET -> cos(t * 0.9f) * 2.2f
+        else -> cos(t * 1.15f) * 3.4f
+    }
 
     val totalOffsetXNorm = lissajousX + shakeBodyX.value + dashX.value
     val totalOffsetYNorm = lissajousY + jumpY.value + dashY.value + shyTuck * 0.055f
@@ -422,12 +439,13 @@ fun TalqentAnimatedMascot(
                     val dt = ((ns - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
                     timeSec += dt
 
-                    // Sample exact transformed positions of the 3 tail scallop tips (normalized to 0..1 box)
-                    sampleAccum += dt
-                    if (sampleAccum >= 0.014f) {
-                        sampleAccum = 0f
-                        val wt = latestWaveT.floatValue
-                        val lagX = latestDragLagX.floatValue * 0.45f
+                    // Sample tail tips ONLY when streaks or dash/drag velocity are active (zero GC churn while resting)
+                    if (latestTrailEmit.floatValue > 0.03f || showSpeedStreaks) {
+                        sampleAccum += dt
+                        if (sampleAccum >= 0.016f) {
+                            sampleAccum = 0f
+                            val wt = latestWaveT.floatValue
+                            val lagX = latestDragLagX.floatValue * 0.45f
                         val wave1 = sin(wt * 3.1f) * 0.022f
                         val wave2 = sin(wt * 3.1f - 1.1f) * 0.026f
                         val wave3 = sin(wt * 3.1f - 2.2f) * 0.020f
@@ -455,10 +473,13 @@ fun TalqentAnimatedMascot(
                             cx = cxN, cy = cyN, w = 1f, h = 1f,
                             scaleX = sx, scaleY = sy, tiltDeg = tilt
                         )
-                        wakeTrail.add(0, TailWakeSample(tip1, tip2, tip3, latestTrailEmit.floatValue, age = 0f))
-                        while (wakeTrail.size > 24) {
-                            wakeTrail.removeAt(wakeTrail.lastIndex)
+                            wakeTrail.add(0, TailWakeSample(tip1, tip2, tip3, latestTrailEmit.floatValue, age = 0f))
+                            while (wakeTrail.size > 20) {
+                                wakeTrail.removeAt(wakeTrail.lastIndex)
+                            }
                         }
+                    } else if (wakeTrail.isNotEmpty()) {
+                        wakeTrail.clear()
                     }
 
                     // Age & cull wake samples
@@ -504,7 +525,7 @@ fun TalqentAnimatedMascot(
 
     // Autonomous natural blinking
     LaunchedEffect(reduceMotion, mood) {
-        if (reduceMotion || mood == MascotMood.HAPPY || mood == MascotMood.ERROR || mood == MascotMood.SHY) {
+        if (reduceMotion || mood == MascotMood.HAPPY || mood == MascotMood.ERROR || mood == MascotMood.SHY || mood == MascotMood.QUIET) {
             blink.snapTo(0f)
             return@LaunchedEffect
         }
@@ -712,7 +733,8 @@ fun TalqentAnimatedMascot(
         externalEyeLookX != 0f -> smoothExtX
         mood == MascotMood.SEND_DASH || effectiveSpeed > 0.30f -> 0.058f
         mood == MascotMood.THINKING -> 0.042f + sin(t * 1.6f) * 0.024f
-        mood == MascotMood.SHY -> 0f
+        mood == MascotMood.CURIOUS -> sin(t * 1.35f) * 0.062f
+        mood == MascotMood.SHY || mood == MascotMood.QUIET -> 0f
         reduceMotion -> 0f
         else -> sin(t * 0.85f) * 0.026f
     }
@@ -721,7 +743,8 @@ fun TalqentAnimatedMascot(
         externalEyeLookY != 0f -> smoothExtY
         mood == MascotMood.SEND_DASH -> -0.012f
         mood == MascotMood.THINKING -> -0.036f + cos(t * 1.6f) * 0.014f
-        mood == MascotMood.SHY -> 0.025f
+        mood == MascotMood.CURIOUS -> -0.022f + cos(t * 1.4f) * 0.014f
+        mood == MascotMood.SHY || mood == MascotMood.QUIET -> 0.022f
         reduceMotion -> 0f
         else -> cos(t * 1.3f) * 0.013f
     }
@@ -938,9 +961,14 @@ fun TalqentAnimatedMascot(
                     )
                 }
 
-                // 6) Mini frosted chat bubble `...` when THINKING
-                if (thinkAmount > 0.02f && size >= 34.dp) {
-                    drawThinkingSpeechBubble(cx = cx, cy = cy, w = w, h = h, t = t, alpha = thinkAmount)
+                // 6) Expressive pose badges (THINKING `...`, CURIOUS `?`, ERROR `!`, QUIET `z`)
+                if (size >= 34.dp) {
+                    when {
+                        thinkAmount > 0.02f -> drawThinkingSpeechBubble(cx = cx, cy = cy, w = w, h = h, t = t, alpha = thinkAmount)
+                        mood == MascotMood.CURIOUS -> drawPoseStatusBadge(cx = cx, cy = cy, w = w, h = h, t = t, symbol = '?', tint = Color(0xFF6B53EC), alpha = renderAlpha)
+                        mood == MascotMood.ERROR -> drawPoseStatusBadge(cx = cx, cy = cy, w = w, h = h, t = t, symbol = '!', tint = Color(0xFFE5486D), alpha = renderAlpha)
+                        mood == MascotMood.QUIET -> drawPoseStatusBadge(cx = cx, cy = cy, w = w, h = h, t = t, symbol = 'z', tint = Color(0xFF7B64FF), alpha = renderAlpha * 0.85f)
+                    }
                 }
 
                 // 7) Burst celebration sparks
@@ -1331,7 +1359,7 @@ private fun DrawScope.drawExpressiveEyes(
                 }
             }
         }
-        MascotMood.SHY -> {
+        MascotMood.SHY, MascotMood.QUIET -> {
             listOf(Offset(leftBaseX, leftBaseY), Offset(rightBaseX, rightBaseY)).forEach { c ->
                 withTransform({ rotate(-9f, pivot = c) }) {
                     val lidPath = Path().apply {
@@ -1472,5 +1500,53 @@ private fun DrawScope.drawThinkingSpeechBubble(
             radius = bh * (0.12f + (wave * 0.5f + 0.5f) * 0.04f),
             center = dotC
         )
+    }
+}
+
+/** Floating frosted glass status badge for ERROR (`!`), CURIOUS (`?`), and QUIET (`z`) character poses. */
+private fun DrawScope.drawPoseStatusBadge(
+    cx: Float,
+    cy: Float,
+    w: Float,
+    h: Float,
+    t: Float,
+    symbol: Char,
+    tint: Color,
+    alpha: Float
+) {
+    if (alpha <= 0.04f) return
+    val br = w * 0.105f
+    val bx = cx + w * 0.31f
+    val by = cy - h * 0.34f + sin(t * 2.2f) * h * 0.016f
+    val c = Offset(bx, by)
+
+    drawCircle(color = Color.White.copy(alpha = 0.92f * alpha), radius = br, center = c)
+    drawCircle(color = tint.copy(alpha = 0.32f * alpha), radius = br, center = c, style = Stroke(width = 1.2.dp.toPx()))
+
+    val strokeW = (br * 0.24f).coerceAtLeast(1.5f)
+    val ink = tint.copy(alpha = alpha)
+    when (symbol) {
+        '!' -> {
+            drawLine(ink, Offset(bx, by - br * 0.44f), Offset(bx, by + br * 0.12f), strokeWidth = strokeW, cap = StrokeCap.Round)
+            drawCircle(ink, radius = strokeW * 0.58f, center = Offset(bx, by + br * 0.40f))
+        }
+        '?' -> {
+            val q = Path().apply {
+                moveTo(bx - br * 0.22f, by - br * 0.24f)
+                cubicTo(bx - br * 0.22f, by - br * 0.54f, bx + br * 0.28f, by - br * 0.52f, bx + br * 0.22f, by - br * 0.18f)
+                cubicTo(bx + br * 0.18f, by + br * 0.02f, bx, by + br * 0.02f, bx, by + br * 0.16f)
+            }
+            drawPath(q, color = ink, style = Stroke(width = strokeW, cap = StrokeCap.Round))
+            drawCircle(ink, radius = strokeW * 0.56f, center = Offset(bx, by + br * 0.42f))
+        }
+        else -> {
+            val z = Path().apply {
+                moveTo(bx - br * 0.28f, by - br * 0.28f)
+                lineTo(bx + br * 0.28f, by - br * 0.28f)
+                lineTo(bx - br * 0.28f, by + br * 0.28f)
+                lineTo(bx + br * 0.28f, by + br * 0.28f)
+            }
+            drawPath(z, color = ink, style = Stroke(width = strokeW * 0.9f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
     }
 }

@@ -60,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
@@ -95,108 +96,102 @@ fun GlassCanvas(
     content: @Composable BoxScope.() -> Unit
 ) {
     val g = LocalTalqentGlass.current
-    val baseGradient = if (g.isDark) {
-        Brush.linearGradient(
-            colors = listOf(Color(0xFF191920), Color(0xFF0A0A0D), Color(0xFF14141A))
-        )
-    } else {
-        Brush.linearGradient(
-            colors = listOf(Color(0xFFECECF2), Color(0xFFDADAE3), Color(0xFFE7E7EE), Color(0xFFD1D1DC))
-        )
+    val baseGradient = remember(g.isDark) {
+        if (g.isDark) {
+            Brush.linearGradient(
+                colors = listOf(Color(0xFF191920), Color(0xFF0A0A0D), Color(0xFF14141A))
+            )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(Color(0xFFECECF2), Color(0xFFDADAE3), Color(0xFFE7E7EE), Color(0xFFD1D1DC))
+            )
+        }
     }
 
-    Box(modifier = modifier.fillMaxSize().background(brush = baseGradient)) {
-        if (g.wallpaperId != "pure") {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                // Sculptural monochrome light field so translucent glass truly glows
-                val orbWhite = if (g.isDark) Color(0x24FFFFFF) else Color(0xB8FFFFFF)
-                val orbSilver = if (g.isDark) Color(0x1EA1A1AA) else Color(0x668C8C9E)
-                val orbSmoke = if (g.isDark) Color(0x16FFFFFF) else Color(0x47646474)
-                val orbPearl = if (g.isDark) Color(0x14D4D4DC) else Color(0x9EFFFFFF)
+    val canvasBgModifier = remember(g.isDark, g.wallpaperId) {
+        if (g.wallpaperId == "pure") {
+            Modifier.background(brush = baseGradient)
+        } else {
+            Modifier
+                .background(brush = baseGradient)
+                .drawWithCache {
+                    val orbWhite = if (g.isDark) Color(0x24FFFFFF) else Color(0xB8FFFFFF)
+                    val orbSilver = if (g.isDark) Color(0x1EA1A1AA) else Color(0x668C8C9E)
+                    val orbSmoke = if (g.isDark) Color(0x16FFFFFF) else Color(0x47646474)
+                    val orbPearl = if (g.isDark) Color(0x14D4D4DC) else Color(0x9EFFFFFF)
 
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(orbSilver, Color.Transparent),
-                        center = Offset(size.width * 0.90f, size.height * 0.09f),
-                        radius = size.width * 0.72f
-                    ),
-                    center = Offset(size.width * 0.90f, size.height * 0.09f),
-                    radius = size.width * 0.72f
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(orbWhite, Color.Transparent),
-                        center = Offset(size.width * 0.14f, size.height * 0.34f),
-                        radius = size.width * 0.76f
-                    ),
-                    center = Offset(size.width * 0.14f, size.height * 0.34f),
-                    radius = size.width * 0.76f
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(orbSmoke, Color.Transparent),
-                        center = Offset(size.width * 0.86f, size.height * 0.74f),
-                        radius = size.width * 0.80f
-                    ),
-                    center = Offset(size.width * 0.86f, size.height * 0.74f),
-                    radius = size.width * 0.80f
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(orbPearl, Color.Transparent),
-                        center = Offset(size.width * 0.18f, size.height * 0.92f),
-                        radius = size.width * 0.68f
-                    ),
-                    center = Offset(size.width * 0.18f, size.height * 0.92f),
-                    radius = size.width * 0.68f
-                )
-                if (g.wallpaperId == "dots") {
-                    val step = 28.dp.toPx()
-                    val dotColor = if (g.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
-                    var x = step / 2f
-                    while (x < size.width) {
-                        var y = step / 2f
-                        while (y < size.height) {
-                            drawCircle(color = dotColor, radius = 1.4.dp.toPx(), center = Offset(x, y))
-                            y += step
+                    val c1 = Offset(size.width * 0.90f, size.height * 0.09f)
+                    val r1 = size.width * 0.72f
+                    val b1 = Brush.radialGradient(listOf(orbSilver, Color.Transparent), center = c1, radius = r1)
+
+                    val c2 = Offset(size.width * 0.14f, size.height * 0.34f)
+                    val r2 = size.width * 0.76f
+                    val b2 = Brush.radialGradient(listOf(orbWhite, Color.Transparent), center = c2, radius = r2)
+
+                    val c3 = Offset(size.width * 0.86f, size.height * 0.74f)
+                    val r3 = size.width * 0.80f
+                    val b3 = Brush.radialGradient(listOf(orbSmoke, Color.Transparent), center = c3, radius = r3)
+
+                    val c4 = Offset(size.width * 0.18f, size.height * 0.92f)
+                    val r4 = size.width * 0.68f
+                    val b4 = Brush.radialGradient(listOf(orbPearl, Color.Transparent), center = c4, radius = r4)
+
+                    onDrawBehind {
+                        drawCircle(brush = b1, center = c1, radius = r1)
+                        drawCircle(brush = b2, center = c2, radius = r2)
+                        drawCircle(brush = b3, center = c3, radius = r3)
+                        drawCircle(brush = b4, center = c4, radius = r4)
+                        if (g.wallpaperId == "dots") {
+                            val step = 28.dp.toPx()
+                            val dotColor = if (g.isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.07f)
+                            var x = step / 2f
+                            while (x < size.width) {
+                                var y = step / 2f
+                                while (y < size.height) {
+                                    drawCircle(color = dotColor, radius = 1.4.dp.toPx(), center = Offset(x, y))
+                                    y += step
+                                }
+                                x += step
+                            }
+                        } else if (g.wallpaperId == "grid") {
+                            val step = 32.dp.toPx()
+                            val lineColor = if (g.isDark) Color.White.copy(alpha = 0.055f) else Color.Black.copy(alpha = 0.05f)
+                            var x = 0f
+                            while (x < size.width) {
+                                drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                                x += step
+                            }
+                            var y = 0f
+                            while (y < size.height) {
+                                drawLine(lineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                                y += step
+                            }
+                        } else if (g.wallpaperId == "grain") {
+                            val step = 18.dp.toPx()
+                            val speckColor = if (g.isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.045f)
+                            var row = 0
+                            var y = 6f
+                            while (y < size.height) {
+                                var col = 0
+                                var x = if (row % 2 == 0) 6f else 15f
+                                while (x < size.width) {
+                                    val jitterX = ((row * 31 + col * 17) % 7) - 3
+                                    val jitterY = ((row * 13 + col * 29) % 7) - 3
+                                    val radius = if ((row + col) % 3 == 0) 1.1.dp.toPx() else 0.7.dp.toPx()
+                                    drawCircle(speckColor, radius, Offset(x + jitterX, y + jitterY))
+                                    x += step
+                                    col++
+                                }
+                                y += step
+                                row++
+                            }
                         }
-                        x += step
-                    }
-                } else if (g.wallpaperId == "grid") {
-                    val step = 32.dp.toPx()
-                    val lineColor = if (g.isDark) Color.White.copy(alpha = 0.055f) else Color.Black.copy(alpha = 0.05f)
-                    var x = 0f
-                    while (x < size.width) {
-                        drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-                        x += step
-                    }
-                    var y = 0f
-                    while (y < size.height) {
-                        drawLine(lineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                        y += step
-                    }
-                } else if (g.wallpaperId == "grain") {
-                    val step = 18.dp.toPx()
-                    val speckColor = if (g.isDark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.045f)
-                    var row = 0
-                    var y = 6f
-                    while (y < size.height) {
-                        var col = 0
-                        var x = if (row % 2 == 0) 6f else 15f
-                        while (x < size.width) {
-                            val jitterX = ((row * 31 + col * 17) % 7) - 3
-                            val jitterY = ((row * 13 + col * 29) % 7) - 3
-                            val radius = if ((row + col) % 3 == 0) 1.1.dp.toPx() else 0.7.dp.toPx()
-                            drawCircle(speckColor, radius, Offset(x + jitterX, y + jitterY))
-                            x += step
-                            col++
-                        }
-                        y += step
-                        row++
                     }
                 }
-            }
         }
+    }
+
+    Box(modifier = modifier.fillMaxSize().then(canvasBgModifier)) {
         content()
     }
 }
@@ -213,28 +208,30 @@ fun GlassPanel(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val g = LocalTalqentGlass.current
-    val shape = RoundedCornerShape(cornerRadius)
-    val sheen = Brush.verticalGradient(listOf(g.glassPanel, g.glassPanelBottom))
-    val diagonalGlare = if (g.isDark) {
-        Brush.linearGradient(
-            colors = listOf(Color(0x1EFFFFFF), Color.Transparent, Color(0x08FFFFFF))
-        )
-    } else {
-        Brush.linearGradient(
-            colors = listOf(Color(0x70FFFFFF), Color(0x18FFFFFF), Color.Transparent)
-        )
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val sheen = remember(g.glassPanel, g.glassPanelBottom) {
+        Brush.verticalGradient(listOf(g.glassPanel, g.glassPanelBottom))
     }
-    val innerRim = if (g.isDark) {
-        Brush.verticalGradient(listOf(Color(0x45FFFFFF), Color(0x12FFFFFF)))
-    } else {
-        Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0x66FFFFFF), Color(0x209090A0)))
+    val diagonalGlare = remember(g.isDark) {
+        if (g.isDark) {
+            Brush.linearGradient(colors = listOf(Color(0x1EFFFFFF), Color.Transparent, Color(0x08FFFFFF)))
+        } else {
+            Brush.linearGradient(colors = listOf(Color(0x70FFFFFF), Color(0x18FFFFFF), Color.Transparent))
+        }
+    }
+    val innerRim = remember(g.isDark) {
+        if (g.isDark) {
+            Brush.verticalGradient(listOf(Color(0x45FFFFFF), Color(0x12FFFFFF)))
+        } else {
+            Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0x66FFFFFF), Color(0x209090A0)))
+        }
     }
     val outerHairline = if (g.isDark) Color(0x28FFFFFF) else Color(0x220B0B0D)
     val shadowColor = if (g.isDark) Color.Black.copy(alpha = 0.60f) else Color.Black.copy(alpha = 0.28f)
     Box(
         modifier = modifier
             .shadow(
-                elevation = if (g.isDark) 12.dp else 12.dp,
+                elevation = 10.dp,
                 shape = shape,
                 clip = false,
                 ambientColor = shadowColor,
@@ -243,25 +240,28 @@ fun GlassPanel(
             .clip(shape)
             .background(brush = sheen)
             .background(brush = diagonalGlare)
-            .drawWithContent {
-                drawContent()
+            .drawWithCache {
                 val r = cornerRadius.toPx()
-                // Crisp outer subtle glass thickness rim
-                drawRoundRect(
-                    color = outerHairline,
-                    topLeft = Offset(0.5f, 0.5f),
-                    size = Size(size.width - 1f, size.height - 1f),
-                    cornerRadius = CornerRadius(r, r),
-                    style = Stroke(width = 1.dp.toPx())
-                )
-                // Luminous inner specular top highlight (curved glass catch-light)
-                drawRoundRect(
-                    brush = innerRim,
-                    topLeft = Offset(1.2.dp.toPx(), 1.2.dp.toPx()),
-                    size = Size(size.width - 2.4.dp.toPx(), size.height - 2.4.dp.toPx()),
-                    cornerRadius = CornerRadius((r - 1.dp.toPx()).coerceAtLeast(1f), (r - 1.dp.toPx()).coerceAtLeast(1f)),
-                    style = Stroke(width = 1.dp.toPx())
-                )
+                val strokePx = 1.dp.toPx()
+                val insetPx = 1.2.dp.toPx()
+                val innerR = (r - strokePx).coerceAtLeast(1f)
+                onDrawWithContent {
+                    drawContent()
+                    drawRoundRect(
+                        color = outerHairline,
+                        topLeft = Offset(0.5f, 0.5f),
+                        size = Size(size.width - 1f, size.height - 1f),
+                        cornerRadius = CornerRadius(r, r),
+                        style = Stroke(width = strokePx)
+                    )
+                    drawRoundRect(
+                        brush = innerRim,
+                        topLeft = Offset(insetPx, insetPx),
+                        size = Size(size.width - insetPx * 2f, size.height - insetPx * 2f),
+                        cornerRadius = CornerRadius(innerR, innerR),
+                        style = Stroke(width = strokePx)
+                    )
+                }
             }
     ) {
         Column(modifier = Modifier.padding(contentPadding), content = content)
