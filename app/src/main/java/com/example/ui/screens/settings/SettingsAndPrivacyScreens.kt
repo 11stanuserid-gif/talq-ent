@@ -3,7 +3,14 @@ package com.example.ui.screens.settings
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -63,11 +70,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -120,8 +130,15 @@ fun SettingsScreen(
     val g = LocalTalqentGlass.current
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    val debouncedQuery = rememberDebouncedText(searchQuery, 220L)
-    val q = debouncedQuery.trim().lowercase()
+    val searchFocus = remember { FocusRequester() }
+    val q = searchQuery.trim().lowercase()
+
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) {
+            kotlinx.coroutines.delay(170L)
+            runCatching { searchFocus.requestFocus() }
+        }
+    }
 
     fun matches(text: String) = q.isEmpty() || text.lowercase().contains(q)
 
@@ -143,7 +160,11 @@ fun SettingsScreen(
                 }
             }
 
-            if (searchOpen) {
+            AnimatedVisibility(
+                visible = searchOpen,
+                enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(130))
+            ) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
@@ -153,14 +174,16 @@ fun SettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .focusRequester(searchFocus)
                         .testTag("settings_search_input")
                 )
             }
 
             val anyMatch = matches("privacy last seen status app lock pin biometric security blocked users contacts theme colours liquid glass light dark font size text chat chat wallpaper background backup restore chat history storage usage data cache media email verification recovery battery optimization background help privacy policy notifications alerts media auto download")
 
-            ResponsiveGlassContainer(maxWidth = 640.dp, modifier = Modifier.weight(1f)) {
+            ResponsiveGlassContainer(maxWidth = 640.dp, fillHeight = true, modifier = Modifier.weight(1f)) {
             LazyColumn(
+                modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -337,7 +360,7 @@ fun SettingsScreen(
                                     Text(
                                         buildString {
                                             append(if (wsConnected) "WebSocket Live" else "WebSocket Standby")
-                                            if (!remoteAgentCode.isNullOrBlank()) append(" · Code: $remoteAgentCode")
+                                            profile?.handle?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
                                             if (!backendVersionName.isNullOrBlank()) append(" · v$backendVersionName")
                                         },
                                         style = MaterialTheme.typography.labelSmall,
@@ -393,13 +416,13 @@ fun PrivacyScreen(
             GlassSubHeader("Privacy", "Calm, transparent defaults", onBack = onBack)
             Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 GlassPanel(contentPadding = PaddingValues(8.dp)) {
-                    GlassRowItem(Icons.Rounded.Visibility, "Privacy Settings", "Last seen: ${preferences.lastSeenVisibility}", onClick = { onNavigate(TalqentRoutes.PRIVACY_SETTINGS) }, testTag = "privacy_settings_row")
+                    GlassRowItem(Icons.Rounded.Visibility, "Privacy Settings", onClick = { onNavigate(TalqentRoutes.PRIVACY_SETTINGS) }, testTag = "privacy_settings_row")
                     GlassDivider()
-                    GlassRowItem(Icons.Rounded.Lock, "App Lock", if (preferences.appLockEnabled) "Protected with PIN" else "Off", onClick = { onNavigate(TalqentRoutes.LOCK_SETUP) })
+                    GlassRowItem(Icons.Rounded.Lock, "App Lock", onClick = { onNavigate(TalqentRoutes.LOCK_SETUP) })
                     GlassDivider()
-                    GlassRowItem(Icons.Rounded.Block, "Blocked Users", "Review restricted contacts", onClick = { onNavigate(TalqentRoutes.BLOCKED_USERS) })
+                    GlassRowItem(Icons.Rounded.Block, "Blocked Users", onClick = { onNavigate(TalqentRoutes.BLOCKED_USERS) })
                     GlassDivider()
-                    GlassRowItem(Icons.Rounded.Policy, "Privacy Policy", "Read full disclosure", onClick = { onNavigate(TalqentRoutes.PRIVACY_POLICY) })
+                    GlassRowItem(Icons.Rounded.Policy, "Privacy Policy", onClick = { onNavigate(TalqentRoutes.PRIVACY_POLICY) })
                 }
             }
         }
@@ -431,9 +454,9 @@ fun PrivacySettingsScreen(
             GlassSubHeader("Privacy Settings", "Saved instantly on device", onBack = onBack)
             Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 GlassPanel(contentPadding = PaddingValues(8.dp)) {
-                    GlassToggleRow(Icons.Rounded.Visibility, "Read Receipts", "Show double-check read state", preferences.readReceipts, { onUpdatePrefs(mapOf("readReceipts" to it), "Read receipts updated") })
+                    GlassToggleRow(Icons.Rounded.Visibility, "Read Receipts", checked = preferences.readReceipts, onCheckedChange = { onUpdatePrefs(mapOf("readReceipts" to it), "Read receipts updated") })
                     GlassDivider()
-                    GlassToggleRow(Icons.Rounded.Timer, "Typing Indicators", "Share when you are composing", preferences.typingIndicators, { onUpdatePrefs(mapOf("typingIndicators" to it), "Typing indicators updated") })
+                    GlassToggleRow(Icons.Rounded.Timer, "Typing Indicators", checked = preferences.typingIndicators, onCheckedChange = { onUpdatePrefs(mapOf("typingIndicators" to it), "Typing indicators updated") })
                 }
                 GlassPanel {
                     Text("Last seen visibility", style = MaterialTheme.typography.titleSmall)
@@ -594,9 +617,9 @@ fun PrivacyPolicyScreen(onBack: () -> Unit) {
                     Text("Your Talqent conversations, drafts, statuses, call logs, and preferences are stored strictly under your private hash ID on this device — no Google account or phone signup required.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 GlassPanel {
-                    Text("2. Talqent AI", style = MaterialTheme.typography.titleMedium)
+                    Text("2. Real-Time Cloud Sync", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
-                    Text("Prompts you submit inside Talqent AI are sent securely via Firebase AI Logic with App Check attestation to generate summaries and drafted replies.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Messages and @username directory lookups sync over encrypted HTTPS and WebSocket connections so your chats stay consistent across devices.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 GlassPanel {
                     Text("3. Minimal Permissions", style = MaterialTheme.typography.titleMedium)

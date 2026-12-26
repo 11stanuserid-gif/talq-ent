@@ -1,7 +1,12 @@
 package com.example.ui.screens.calls
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,12 +42,12 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Dialpad
-import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.PanTool
-import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.VideoCall
 import androidx.compose.material.icons.rounded.Videocam
@@ -51,13 +56,17 @@ import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,30 +77,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.CallLog
 import com.example.data.model.Meeting
+import com.example.data.remote.TalqentBackendConfig
 import com.example.ui.components.GlassCanvas
 import com.example.ui.components.GlassDivider
 import com.example.ui.components.GlassPanel
 import com.example.ui.components.GlassPill
 import com.example.ui.components.GlassSubHeader
-import com.example.ui.components.MascotMood
 import com.example.ui.components.ResponsiveGlassContainer
-import com.example.ui.components.TalqentAnimatedMascot
+import com.example.ui.components.SeamlessGlassSheet
 import com.example.ui.components.TalqentAvatar
 import com.example.ui.components.TalqentEmptyState
 import com.example.ui.components.TalqentFilterChip
-import com.example.ui.components.TalqentMascotState
+import com.example.ui.components.highlightSearchMatch
 import com.example.ui.components.liquidTouch
-import com.example.ui.components.rememberDebouncedText
 import com.example.ui.theme.LocalTalqentGlass
 import com.example.ui.theme.MonoLabelStyle
 import com.example.ui.theme.PillShape
+import com.example.ui.viewmodel.ActiveCallSession
+import com.example.ui.viewmodel.LiveSearchUiState
+import com.example.ui.viewmodel.TalqentValidation
 import kotlinx.coroutines.delay
 
 private data class QuickCallPeer(
@@ -103,10 +118,15 @@ private data class QuickCallPeer(
 )
 
 /** Screen 11: Talqent — Calls (Glass) — exact layout parity */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CallsScreen(
     calls: List<CallLog>,
     conversations: List<com.example.data.model.Conversation> = emptyList(),
+    liveSearchState: LiveSearchUiState = LiveSearchUiState(),
+    onSearchQueryChanged: (String) -> Unit = {},
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
     onStartCall: (String, String) -> Unit,
     onOpenDialpad: () -> Unit,
     onOpenGroupCall: (String) -> Unit
@@ -129,9 +149,21 @@ fun CallsScreen(
     var filter by remember { mutableStateOf("all") }
     var searchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    val debouncedQuery = rememberDebouncedText(searchQuery, 220L)
+    val searchFocus = remember { FocusRequester() }
+    val trimmedQuery = searchQuery.trim()
 
-    val filtered = remember(calls, filter, debouncedQuery) {
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) {
+            delay(180L)
+            runCatching { searchFocus.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(searchQuery) {
+        if (searchOpen) onSearchQueryChanged(searchQuery)
+    }
+
+    val filtered = remember(calls, filter, trimmedQuery) {
         calls.filter { call ->
             val matchFilter = when (filter) {
                 "missed" -> call.direction == "missed"
@@ -139,10 +171,16 @@ fun CallsScreen(
                 "outgoing" -> call.direction == "outgoing"
                 else -> true
             }
-            val matchSearch = debouncedQuery.isBlank() ||
-                call.peerName.contains(debouncedQuery, ignoreCase = true)
+            val matchSearch = trimmedQuery.isBlank() ||
+                call.peerName.contains(trimmedQuery, ignoreCase = true) ||
+                call.timeLabel.contains(trimmedQuery, ignoreCase = true)
             matchFilter && matchSearch
         }
+    }
+
+    val remoteDirectoryPeers = remember(liveSearchState.results.agents, trimmedQuery, searchOpen) {
+        if (!searchOpen || trimmedQuery.isEmpty()) emptyList()
+        else liveSearchState.results.agents.filter { it.username.isNotBlank() || it.name.isNotBlank() }.take(8)
     }
 
     val (todayCalls, earlierCalls) = remember(filtered) {
@@ -166,7 +204,6 @@ fun CallsScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateContentSize()
                         .statusBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -208,33 +245,39 @@ fun CallsScreen(
                         }
                     }
 
-                    // Collapsible Search Bar (hidden by default for cleaner Calls header)
-                    AnimatedVisibility(visible = searchOpen) {
+                    // Collapsible Search Bar (smooth expand + fade + auto-focus)
+                    AnimatedVisibility(
+                        visible = searchOpen,
+                        enter = expandVertically(tween(if (g.reduceMotion) 140 else 250, easing = FastOutSlowInEasing)) +
+                            fadeIn(tween(if (g.reduceMotion) 120 else 200)),
+                        exit = shrinkVertically(tween(if (g.reduceMotion) 120 else 190, easing = FastOutSlowInEasing)) +
+                            fadeOut(tween(140))
+                    ) {
                         Surface(
                             color = g.glassPill,
                             shape = PillShape,
                             border = BorderStroke(1.dp, g.glassBorder),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(44.dp)
+                                .height(48.dp)
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(horizontal = 14.dp),
+                                    .padding(start = 14.dp, end = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     Icons.Rounded.Search,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (trimmedQuery.isNotEmpty()) g.brand else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Box(modifier = Modifier.weight(1f)) {
                                     if (searchQuery.isEmpty()) {
                                         Text(
-                                            "Search calls",
+                                            "Search calls or @username",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -249,6 +292,7 @@ fun CallsScreen(
                                         cursorBrush = SolidColor(g.brand),
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .focusRequester(searchFocus)
                                             .testTag("calls_search_input")
                                     )
                                 }
@@ -329,97 +373,190 @@ fun CallsScreen(
                         }
                     }
 
-                    // Filter Chips: All / Missed / Incoming / Outgoing
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    // Filter Chips: All / Missed / Incoming / Outgoing (hidden cleanly when search is open)
+                    AnimatedVisibility(
+                        visible = !searchOpen,
+                        enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(160)),
+                        exit = shrinkVertically(tween(150, easing = FastOutSlowInEasing)) + fadeOut(tween(110))
                     ) {
-                        listOf(
-                            "all" to "All",
-                            "missed" to "Missed",
-                            "incoming" to "Incoming",
-                            "outgoing" to "Outgoing"
-                        ).forEach { (key, label) ->
-                            TalqentFilterChip(
-                                label = label,
-                                selected = filter == key,
-                                onClick = { filter = key },
-                                testTag = "calls_filter_$key"
-                            )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                "all" to "All",
+                                "missed" to "Missed",
+                                "incoming" to "Incoming",
+                                "outgoing" to "Outgoing"
+                            ).forEach { (key, label) ->
+                                TalqentFilterChip(
+                                    label = label,
+                                    selected = filter == key,
+                                    onClick = { filter = key },
+                                    testTag = "calls_filter_$key"
+                                )
+                            }
                         }
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(g.glassDivider)
-                )
+                if (isRefreshing || (searchOpen && liveSearchState.isSearching)) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp),
+                        color = g.brand,
+                        trackColor = g.glassDivider
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(g.glassDivider)
+                    )
+                }
             }
 
-            // Grouped Frosted Glass Call History Card (Today + Earlier)
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 112.dp)
+            // Seamless Full-Height Frosted Glass Call History Sheet (flush to bottom edge)
+            ResponsiveGlassContainer(
+                maxWidth = 640.dp,
+                fillHeight = true,
+                modifier = Modifier.weight(1f)
             ) {
-                item {
-                    ResponsiveGlassContainer(maxWidth = 640.dp) {
-                    GlassPanel(
-                        cornerRadius = 24.dp,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                SeamlessGlassSheet(
+                    cornerRadius = 26.dp,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 10.dp, end = 10.dp, top = 10.dp)
+                ) {
+                    PullToRefreshBox(
+                        isRefreshing = isRefreshing,
+                        onRefresh = onRefresh,
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        if (filtered.isEmpty()) {
-                            val isFiltering = searchQuery.isNotBlank() || filter != "all"
-                            TalqentMascotState(
-                                mood = if (isFiltering) MascotMood.CURIOUS else MascotMood.QUIET,
-                                title = if (isFiltering) "No matching calls" else "No calls yet",
-                                subtitle = if (isFiltering) {
-                                    "Try another name or clear your call filter."
-                                } else {
-                                    "Your voice and video calls will appear cleanly here."
-                                },
-                                actionLabel = if (isFiltering) "Reset filters" else "Open dialpad",
-                                onAction = {
-                                    if (isFiltering) {
-                                        searchQuery = ""
-                                        filter = "all"
-                                    } else {
-                                        onOpenDialpad()
-                                    }
-                                },
-                                mascotSize = 88.dp
-                            )
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 112.dp)
+                        ) {
+                        if (filtered.isEmpty() && remoteDirectoryPeers.isEmpty()) {
+                            item(key = "calls_empty_state") {
+                                val isFiltering = searchQuery.isNotBlank() || filter != "all"
+                                Box(
+                                    modifier = Modifier
+                                        .fillParentMaxSize()
+                                        .padding(bottom = 84.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    TalqentEmptyState(
+                                        icon = Icons.Rounded.Call,
+                                        title = if (isFiltering) "No matching calls" else "No calls yet",
+                                        subtitle = if (isFiltering) {
+                                            "Try another name, @username, or reset your call filter."
+                                        } else {
+                                            "Your voice and video calls will appear cleanly here."
+                                        },
+                                        actionLabel = if (isFiltering) "Reset filters" else "Open dialpad",
+                                        onAction = {
+                                            if (isFiltering) {
+                                                searchQuery = ""
+                                                filter = "all"
+                                            } else {
+                                                onOpenDialpad()
+                                            }
+                                        }
+                                    )
+                                }
+                            }
                         } else {
                             if (todayCalls.isNotEmpty()) {
-                                Text(
-                                    text = "Today",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                )
-                                todayCalls.forEachIndexed { idx, call ->
-                                    CallHistoryRow(call = call, onStartCall = onStartCall)
-                                    if (idx < todayCalls.lastIndex) GlassDivider()
+                                item(key = "calls_today_hdr") {
+                                    Text(
+                                        text = "Today",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                }
+                                items(todayCalls, key = { "today_${it.id}" }) { call ->
+                                    CallHistoryRow(call = call, query = trimmedQuery, onStartCall = onStartCall)
+                                    if (call.id != todayCalls.last().id) GlassDivider()
                                 }
                             }
                             if (earlierCalls.isNotEmpty()) {
-                                if (todayCalls.isNotEmpty()) Spacer(Modifier.height(10.dp))
-                                Text(
-                                    text = "Earlier",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                )
-                                earlierCalls.forEachIndexed { idx, call ->
-                                    CallHistoryRow(call = call, onStartCall = onStartCall)
-                                    if (idx < earlierCalls.lastIndex) GlassDivider()
+                                item(key = "calls_earlier_hdr") {
+                                    if (todayCalls.isNotEmpty()) Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        text = "Earlier",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                }
+                                items(earlierCalls, key = { "earlier_${it.id}" }) { call ->
+                                    CallHistoryRow(call = call, query = trimmedQuery, onStartCall = onStartCall)
+                                    if (call.id != earlierCalls.last().id) GlassDivider()
+                                }
+                            }
+                            if (remoteDirectoryPeers.isNotEmpty()) {
+                                item(key = "calls_directory_hdr") {
+                                    if (filtered.isNotEmpty()) Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        text = "People & @usernames",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                }
+                                items(remoteDirectoryPeers, key = { "dir_${it.code}_${it.username}" }) { agent ->
+                                    val label = agent.name.ifBlank { "@${TalqentValidation.normalizeUsername(agent.username)}" }
+                                    val handleSub = agent.username.takeIf { it.isNotBlank() }?.let { "@${TalqentValidation.normalizeUsername(it)}" }.orEmpty()
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .liquidTouch(pressScale = 0.982f, onClick = { onStartCall(label, "voice") })
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        TalqentAvatar(
+                                            initials = label.take(2).uppercase(),
+                                            tone = "teal",
+                                            size = 44.dp
+                                        )
+                                        Spacer(Modifier.width(14.dp))
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = highlightSearchMatch(label, trimmedQuery, g.brand),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (handleSub.isNotBlank()) {
+                                                Text(
+                                                    text = highlightSearchMatch(handleSub, trimmedQuery.removePrefix("@"), g.brand),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        IconButton(onClick = { onStartCall(label, "voice") }) {
+                                            Icon(Icons.Rounded.Call, contentDescription = "Voice call $label", tint = g.brand, modifier = Modifier.size(20.dp))
+                                        }
+                                        IconButton(onClick = { onStartCall(label, "video") }) {
+                                            Icon(Icons.Rounded.Videocam, contentDescription = "Video call $label", tint = g.brand, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                    GlassDivider()
                                 }
                             }
                         }
                     }
-                    }
+                }
                 }
             }
         }
@@ -429,6 +566,7 @@ fun CallsScreen(
 @Composable
 private fun CallHistoryRow(
     call: CallLog,
+    query: String = "",
     onStartCall: (String, String) -> Unit
 ) {
     val g = LocalTalqentGlass.current
@@ -450,7 +588,7 @@ private fun CallHistoryRow(
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = call.peerName,
+                text = if (query.isNotBlank() && !isMissed) highlightSearchMatch(call.peerName, query, g.brand) else AnnotatedString(call.peerName),
                 style = MaterialTheme.typography.titleMedium,
                 color = if (isMissed) g.danger else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -496,6 +634,7 @@ private fun CallHistoryRow(
 fun ActiveCallScreen(
     peerName: String,
     mediaType: String,
+    callSession: ActiveCallSession = ActiveCallSession(),
     onEndCall: (String) -> Unit
 ) {
     val g = LocalTalqentGlass.current
@@ -504,8 +643,17 @@ fun ActiveCallScreen(
     var videoOn by remember { mutableStateOf(mediaType == "video") }
     var seconds by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) {
-        while (true) {
+    val statusText = when {
+        callSession.status == "error" -> callSession.detail.ifBlank { "Unable to reach call server" }
+        callSession.status == "starting" -> "Contacting call server…"
+        callSession.status == "ringing" -> "Ringing…"
+        callSession.status == "signaled" -> "Signaled · Peer accepted"
+        callSession.status == "ended" -> "Call ended"
+        else -> if (videoOn) "Video call" else "Voice call"
+    }
+
+    LaunchedEffect(callSession.status) {
+        while (callSession.status != "error" && callSession.status != "ended") {
             delay(1000L)
             seconds += 1
         }
@@ -524,21 +672,37 @@ fun ActiveCallScreen(
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(top = 12.dp)) {
-                Text(if (videoOn) "Encrypted Video Call" else "Encrypted Voice Call", style = MaterialTheme.typography.labelMedium, color = g.brand)
+                Text(
+                    text = if (callSession.status == "error") "Call Failed" else if (videoOn) "Video Call" else "Voice Call",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (callSession.status == "error") g.danger else g.brand
+                )
                 Spacer(Modifier.height(6.dp))
                 Text(peerName, style = MaterialTheme.typography.headlineLarge)
-                Spacer(Modifier.height(4.dp))
-                Text(durationText, style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (callSession.status == "ringing" || callSession.status == "signaled") "$statusText · $durationText" else statusText,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    color = if (callSession.status == "error") g.danger else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (callSession.status == "ringing" || callSession.status == "signaled") {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Signaling live via chat.coinivo.bond · WebRTC/TURN relay needed for live audio/video",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             Box(
                 modifier = Modifier
                     .size(180.dp)
                     .clip(CircleShape)
-                    .background(g.brand.copy(alpha = 0.14f)),
+                    .background((if (callSession.status == "error") g.danger else g.brand).copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
-                TalqentAvatar(peerName.take(2), "teal", 128.dp, online = true, frameStyle = "obsidian_ring")
+                TalqentAvatar(peerName.take(2), if (callSession.status == "error") "terracotta" else "teal", 128.dp, online = callSession.status == "ringing" || callSession.status == "signaled", frameStyle = "obsidian_ring")
             }
 
             GlassPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = 32.dp, contentPadding = PaddingValues(16.dp)) {
@@ -699,7 +863,7 @@ fun GroupCallScreen(
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column {
                     Text(roomTitle, style = MaterialTheme.typography.headlineSmall)
-                    Text("${members.size} participants · Live", style = MaterialTheme.typography.bodySmall, color = g.onlineGreen)
+                    Text("${members.size} in lobby · Live media requires WebRTC relay", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (handRaised) {
                     GlassPill { Text("Hand Raised", style = MaterialTheme.typography.labelSmall, color = g.warning) }
@@ -752,56 +916,118 @@ fun GroupCallScreen(
 }
 
 /** Screen 55: Talqent — Video (Glass) — exact layout parity */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoScreen(
     meetings: List<Meeting>,
-    videoCalls: List<CallLog> = emptyList(),
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
     onJoinRoom: (String) -> Unit,
     onOpenMeetings: () -> Unit,
     onOpenScheduleMeeting: () -> Unit
 ) {
     val g = LocalTalqentGlass.current
     var filter by remember { mutableStateOf("all") }
-    var showCodeDialog by remember { mutableStateOf(false) }
-    var roomCode by remember { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    val searchFocus = remember { FocusRequester() }
+    val trimmedQuery = searchQuery.trim()
+    var showLinkDialog by remember { mutableStateOf(false) }
+    var meetingLink by remember { mutableStateOf("") }
+    var linkError by remember { mutableStateOf<String?>(null) }
 
-    if (showCodeDialog) {
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) {
+            delay(if (g.reduceMotion) 100L else 220L)
+            runCatching { searchFocus.requestFocus() }
+        }
+    }
+
+    val filteredMeetings = remember(meetings, trimmedQuery) {
+        if (trimmedQuery.isEmpty()) meetings
+        else meetings.filter {
+            it.title.contains(trimmedQuery, ignoreCase = true) ||
+                it.hostName.contains(trimmedQuery, ignoreCase = true) ||
+                it.scheduleLabel.contains(trimmedQuery, ignoreCase = true)
+        }
+    }
+
+    val scheduledMeetings = remember(filteredMeetings) {
+        filteredMeetings.filter {
+            val s = it.status.lowercase()
+            s != "completed" && s != "ended" && s != "past" && s != "recent"
+        }
+    }
+    val pastMeetings = remember(filteredMeetings) {
+        filteredMeetings.filter {
+            val s = it.status.lowercase()
+            s == "completed" || s == "ended" || s == "past" || s == "recent"
+        }
+    }
+
+    if (showLinkDialog) {
+        val parsed = TalqentValidation.extractMeetingCodeFromUrl(meetingLink)
         AlertDialog(
-            onDismissRequest = { showCodeDialog = false },
-            title = { Text("Join with code") },
+            onDismissRequest = {
+                showLinkDialog = false
+                linkError = null
+            },
+            title = { Text("Join meeting by link") },
             text = {
-                OutlinedTextField(
-                    value = roomCode,
-                    onValueChange = { roomCode = it },
-                    placeholder = { Text("tlq-room-42") },
-                    singleLine = true,
-                    textStyle = MonoLabelStyle,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("video_code_input")
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = meetingLink,
+                        onValueChange = {
+                            meetingLink = it
+                            linkError = null
+                        },
+                        placeholder = { Text("https://chat.coinivo.bond/meet/...") },
+                        isError = linkError != null || (meetingLink.isNotBlank() && parsed == null),
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("video_link_input")
+                    )
+                    val errText = linkError ?: if (meetingLink.isNotBlank() && parsed == null) {
+                        "Paste a valid meeting URL (https://chat.coinivo.bond/meet/...)."
+                    } else null
+                    if (!errText.isNullOrBlank()) {
+                        Text(errText, style = MaterialTheme.typography.bodySmall, color = g.danger)
+                    }
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        showCodeDialog = false
-                        onJoinRoom(roomCode.ifBlank { "Talqent Room" })
+                        val code = TalqentValidation.extractMeetingCodeFromUrl(meetingLink)
+                        if (code == null) {
+                            linkError = "Paste a valid meeting URL."
+                            return@Button
+                        }
+                        showLinkDialog = false
+                        meetingLink = ""
+                        linkError = null
+                        onJoinRoom(code)
                     },
+                    enabled = parsed != null,
                     shape = PillShape,
                     colors = ButtonDefaults.buttonColors(containerColor = g.brand, contentColor = g.onBrand),
                     modifier = Modifier.testTag("video_join_btn")
                 ) { Text("Join") }
             },
             dismissButton = {
-                TextButton(onClick = { showCodeDialog = false }) { Text("Cancel") }
+                TextButton(onClick = {
+                    showLinkDialog = false
+                    linkError = null
+                }) { Text("Cancel") }
             }
         )
     }
 
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Sticky Glass Header + Instant Meeting Card + Filter Chips (bottom hairline only)
+            // Sticky Glass Header + Search + Instant Meeting Card + Filter Chips
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -820,18 +1046,31 @@ fun VideoScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "Video",
+                            "Meet",
                             style = MaterialTheme.typography.headlineLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
-                                onClick = { showCodeDialog = true },
-                                modifier = Modifier.testTag("video_qr_code_btn")
+                                onClick = {
+                                    searchOpen = !searchOpen
+                                    if (!searchOpen) searchQuery = ""
+                                },
+                                modifier = Modifier.testTag("video_search_toggle")
                             ) {
                                 Icon(
-                                    Icons.Rounded.QrCodeScanner,
-                                    contentDescription = "Join with code",
+                                    Icons.Rounded.Search,
+                                    contentDescription = "Search meetings",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            IconButton(
+                                onClick = { showLinkDialog = true },
+                                modifier = Modifier.testTag("video_link_btn")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Link,
+                                    contentDescription = "Join meeting by link",
                                     tint = MaterialTheme.colorScheme.onSurface
                                 )
                             }
@@ -841,14 +1080,82 @@ fun VideoScreen(
                             ) {
                                 Icon(
                                     Icons.Rounded.VideoCall,
-                                    contentDescription = "Schedule video room",
+                                    contentDescription = "Schedule meeting",
                                     tint = g.brand
                                 )
                             }
                         }
                     }
 
-                    // Instant Meeting Action Card (exact HTML anatomy)
+                    AnimatedVisibility(
+                        visible = searchOpen,
+                        enter = expandVertically(tween(if (g.reduceMotion) 140 else 250, easing = FastOutSlowInEasing)) +
+                            fadeIn(tween(if (g.reduceMotion) 120 else 200)),
+                        exit = shrinkVertically(tween(if (g.reduceMotion) 120 else 190, easing = FastOutSlowInEasing)) +
+                            fadeOut(tween(140))
+                    ) {
+                        Surface(
+                            color = g.glassPill,
+                            shape = PillShape,
+                            border = BorderStroke(1.dp, g.glassBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 14.dp, end = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = if (trimmedQuery.isNotEmpty()) g.brand else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            "Search meetings",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = { searchQuery = it },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        cursorBrush = SolidColor(g.brand),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(searchFocus)
+                                            .testTag("video_search_input")
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        searchOpen = false
+                                        searchQuery = ""
+                                    },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = "Close search",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Instant Meeting Action Card (URL link join, no raw room IDs)
                     GlassPanel(
                         cornerRadius = 24.dp,
                         contentPadding = PaddingValues(16.dp)
@@ -860,12 +1167,12 @@ fun VideoScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    "Start a video room",
+                                    "Start a meeting",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    "Create an instant link or join by code",
+                                    "Create a room or join with a meeting link",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -892,7 +1199,7 @@ fun VideoScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Button(
-                                onClick = { onJoinRoom("Instant Room") },
+                                onClick = onOpenScheduleMeeting,
                                 shape = PillShape,
                                 modifier = Modifier
                                     .weight(1f)
@@ -906,23 +1213,23 @@ fun VideoScreen(
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("New room", style = MaterialTheme.typography.labelLarge)
+                                Text("New meeting", style = MaterialTheme.typography.labelLarge)
                             }
                             GlassPill(
-                                onClick = { showCodeDialog = true },
-                                testTag = "video_open_code_btn",
+                                onClick = { showLinkDialog = true },
+                                testTag = "video_open_link_btn",
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 12.dp)
                             ) {
                                 Icon(
-                                    Icons.Rounded.Keyboard,
+                                    Icons.Rounded.Link,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    "Join code",
+                                    "Join with link",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -930,90 +1237,140 @@ fun VideoScreen(
                         }
                     }
 
-                    // Filter Chips: All / Scheduled / Recent
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    // Filter Chips: All / Scheduled / Recent (hidden cleanly when search is open)
+                    AnimatedVisibility(
+                        visible = !searchOpen,
+                        enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(160)),
+                        exit = shrinkVertically(tween(150, easing = FastOutSlowInEasing)) + fadeOut(tween(110))
                     ) {
-                        listOf(
-                            "all" to "All",
-                            "upcoming" to "Scheduled",
-                            "recent" to "Recent"
-                        ).forEach { (key, label) ->
-                            TalqentFilterChip(
-                                label = label,
-                                selected = filter == key,
-                                onClick = { filter = key },
-                                testTag = "video_filter_$key"
-                            )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                "all" to "All",
+                                "upcoming" to "Scheduled",
+                                "recent" to "Recent"
+                            ).forEach { (key, label) ->
+                                TalqentFilterChip(
+                                    label = label,
+                                    selected = filter == key,
+                                    onClick = { filter = key },
+                                    testTag = "video_filter_$key"
+                                )
+                            }
                         }
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(g.glassDivider)
-                )
+                if (isRefreshing) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp),
+                        color = g.brand,
+                        trackColor = g.glassDivider
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(g.glassDivider)
+                    )
+                }
             }
 
-            // Frosted Glass Video Rooms & Recent List (unified layout without dock overlap or icon clipping)
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 124.dp)
+            // Seamless Full-Height Frosted Glass Meetings Sheet (flush to bottom edge, meetings ONLY)
+            ResponsiveGlassContainer(
+                maxWidth = 640.dp,
+                fillHeight = true,
+                modifier = Modifier.weight(1f)
             ) {
-                item {
-                    ResponsiveGlassContainer(maxWidth = 640.dp) {
-                    GlassPanel(
-                        cornerRadius = 24.dp,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                SeamlessGlassSheet(
+                    cornerRadius = 26.dp,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 10.dp, end = 10.dp, top = 10.dp)
+                ) {
+                    PullToRefreshBox(
+                        isRefreshing = isRefreshing,
+                        onRefresh = onRefresh,
+                        modifier = Modifier.fillMaxSize()
                     ) {
-                        val bothEmptyInAll = filter == "all" && meetings.isEmpty() && videoCalls.isEmpty()
-                        if (bothEmptyInAll) {
-                            TalqentMascotState(
-                                mood = MascotMood.QUIET,
-                                title = "No rooms or video calls yet",
-                                subtitle = "Start a new room above or schedule one for later.",
-                                actionLabel = "Schedule room",
-                                onAction = onOpenScheduleMeeting,
-                                mascotSize = 86.dp
-                            )
-                        } else {
-                        if (filter != "recent") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    "Upcoming",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    "View all",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = g.brand,
-                                    modifier = Modifier
-                                        .clickable(onClick = onOpenMeetings)
-                                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                                )
-                            }
-                            if (meetings.isEmpty()) {
-                                TalqentMascotState(
-                                    mood = MascotMood.CURIOUS,
-                                    title = "No scheduled rooms",
-                                    subtitle = "Create a room or schedule one for later.",
-                                    actionLabel = "Schedule room",
-                                    onAction = onOpenScheduleMeeting,
-                                    mascotSize = 82.dp
-                                )
+                        val shownMeetings = when (filter) {
+                            "upcoming" -> scheduledMeetings
+                            "recent" -> pastMeetings
+                            else -> filteredMeetings
+                        }
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 112.dp)
+                        ) {
+                            if (shownMeetings.isEmpty()) {
+                                item(key = "meet_empty") {
+                                    val isSearching = trimmedQuery.isNotEmpty()
+                                    Box(
+                                        modifier = Modifier
+                                            .fillParentMaxSize()
+                                            .padding(bottom = 84.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        TalqentEmptyState(
+                                            icon = Icons.Rounded.Videocam,
+                                            title = when {
+                                                isSearching -> "No matching meetings"
+                                                filter == "recent" -> "No past meetings"
+                                                else -> "No meetings yet"
+                                            },
+                                            subtitle = when {
+                                                isSearching -> "Try another meeting title or clear your search."
+                                                filter == "recent" -> "Completed meetings will appear here."
+                                                else -> "Create a meeting above or join with a link."
+                                            },
+                                            actionLabel = if (isSearching) "Clear search" else if (filter == "recent") null else "Schedule meeting",
+                                            onAction = when {
+                                                isSearching -> { { searchQuery = "" } }
+                                                filter == "recent" -> null
+                                                else -> onOpenScheduleMeeting
+                                            }
+                                        )
+                                    }
+                                }
                             } else {
-                                meetings.forEachIndexed { idx, m ->
+                                item(key = "meet_section_hdr") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            when (filter) {
+                                                "upcoming" -> "Scheduled meetings"
+                                                "recent" -> "Past meetings"
+                                                else -> "Meetings"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            "View all",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = g.brand,
+                                            modifier = Modifier
+                                                .clickable(onClick = onOpenMeetings)
+                                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                items(
+                                    items = shownMeetings,
+                                    key = { "meet_${it.id.ifBlank { it.title }}" }
+                                ) { m ->
+                                    val idx = shownMeetings.indexOf(m)
                                     val primaryJoin = idx == 0 || m.status == "live"
                                     Row(
                                         modifier = Modifier
@@ -1032,7 +1389,7 @@ fun VideoScreen(
                                         Spacer(Modifier.width(14.dp))
                                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
-                                                m.title,
+                                                text = if (trimmedQuery.isNotEmpty()) highlightSearchMatch(m.title, trimmedQuery, g.brand) else AnnotatedString(m.title),
                                                 style = MaterialTheme.typography.titleMedium,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
@@ -1068,69 +1425,10 @@ fun VideoScreen(
                                             }
                                         }
                                     }
-                                    if (idx < meetings.lastIndex) GlassDivider()
+                                    if (idx < shownMeetings.lastIndex) GlassDivider()
                                 }
                             }
                         }
-
-                        if (filter != "upcoming") {
-                            if (filter == "all") Spacer(Modifier.height(10.dp))
-                            Text(
-                                "Recent",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                            )
-                            if (videoCalls.isEmpty()) {
-                                TalqentMascotState(
-                                    mood = MascotMood.QUIET,
-                                    title = "No recent video calls",
-                                    subtitle = "Start a new room or video call from a chat to see history here.",
-                                    mascotSize = 80.dp
-                                )
-                            } else {
-                                videoCalls.forEachIndexed { idx, r ->
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .clickable { onJoinRoom(r.peerName) }
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        TalqentAvatar(r.avatarInitials, r.avatarTone, 44.dp)
-                                        Spacer(Modifier.width(14.dp))
-                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text(
-                                                r.peerName,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                "${r.timeLabel} · ${r.durationLabel}",
-                                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        IconButton(onClick = { onJoinRoom(r.peerName) }) {
-                                            Icon(
-                                                Icons.Rounded.Videocam,
-                                                contentDescription = "Video call ${r.peerName}",
-                                                tint = g.brand,
-                                                modifier = Modifier.size(21.dp)
-                                            )
-                                        }
-                                    }
-                                    if (idx < videoCalls.lastIndex) GlassDivider()
-                                }
-                            }
-                        }
-                        }
-                    }
                     }
                 }
             }
@@ -1143,13 +1441,15 @@ fun VideoScreen(
 fun MeetingsScreen(
     meetings: List<Meeting>,
     onJoinRoom: (String) -> Unit,
+    onCopyNotice: (String) -> Unit = {},
     onOpenSchedule: () -> Unit,
     onBack: () -> Unit
 ) {
     val g = LocalTalqentGlass.current
+    val clipboard = LocalClipboardManager.current
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
-            GlassSubHeader("Meetings", "${meetings.size} rooms scheduled", onBack = onBack) {
+            GlassSubHeader("Meetings", "${meetings.size} meetings", onBack = onBack) {
                 IconButton(onClick = onOpenSchedule, modifier = Modifier.testTag("meetings_add_btn")) {
                     Icon(Icons.Rounded.Add, contentDescription = "Schedule meeting", tint = g.brand)
                 }
@@ -1161,22 +1461,40 @@ fun MeetingsScreen(
                             TalqentEmptyState(
                                 icon = Icons.Rounded.Videocam,
                                 title = "No scheduled meetings",
-                                subtitle = "Tap + to schedule a calm Talqent room.",
-                                actionLabel = "Schedule room",
+                                subtitle = "Tap + to schedule a meeting and generate an invite link.",
+                                actionLabel = "Schedule meeting",
                                 onAction = onOpenSchedule
                             )
                         }
                     }
                 } else {
                     items(meetings, key = { it.id.ifBlank { it.hashCode().toString() } }) { m ->
+                        val meetUrl = TalqentBackendConfig.meetingUrl(m.code.ifBlank { m.id })
                         GlassPanel {
                             Text(m.title, style = MaterialTheme.typography.titleMedium)
                             Text("Host: ${m.hostName} · ${m.scheduleLabel}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(6.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text(m.code, style = MonoLabelStyle, color = g.brand)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = meetUrl,
+                                    style = MonoLabelStyle,
+                                    color = g.brand,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = {
+                                    clipboard.setText(AnnotatedString(meetUrl))
+                                    onCopyNotice("Meeting link copied")
+                                }) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy meeting link", tint = g.brand, modifier = Modifier.size(18.dp))
+                                }
                                 GlassPill(onClick = { onJoinRoom(m.title) }) {
-                                    Text("Enter Room", style = MaterialTheme.typography.labelLarge, color = g.brand)
+                                    Text("Join", style = MaterialTheme.typography.labelLarge, color = g.brand)
                                 }
                             }
                         }
@@ -1191,32 +1509,66 @@ fun MeetingsScreen(
 @Composable
 fun ScheduleMeetingScreen(
     onCreate: (String, String, String) -> Unit,
+    onCreateAsync: ((String, String, String, (Boolean, Meeting?, String?) -> Unit) -> Unit)? = null,
     onBack: () -> Unit
 ) {
     val g = LocalTalqentGlass.current
     var title by remember { mutableStateOf("") }
     var schedule by remember { mutableStateOf("Tomorrow · 4:00 PM") }
     var notes by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
-            GlassSubHeader("Schedule Meeting", "Create a calm video room", onBack = onBack)
+            GlassSubHeader("Schedule Meeting", "Creates a server-backed meeting link", onBack = onBack)
             Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 GlassPanel {
-                    OutlinedTextField(title, { title = it }, label = { Text("Meeting title") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("meeting_title_input"), shape = RoundedCornerShape(14.dp))
+                    OutlinedTextField(
+                        title,
+                        {
+                            title = it
+                            errorMsg = null
+                        },
+                        label = { Text("Meeting title") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("meeting_title_input"),
+                        shape = RoundedCornerShape(14.dp)
+                    )
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(schedule, { schedule = it }, label = { Text("Date & time") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(notes, { notes = it }, label = { Text("Agenda or notes") }, modifier = Modifier.fillMaxWidth(), minLines = 3, shape = RoundedCornerShape(14.dp))
+                    if (!errorMsg.isNullOrBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(errorMsg.orEmpty(), style = MaterialTheme.typography.bodySmall, color = g.danger)
+                    }
                     Spacer(Modifier.height(16.dp))
                     Button(
                         onClick = {
-                            onCreate(title.ifBlank { "Talqent Sync" }, schedule, notes)
-                            onBack()
+                            val cleanTitle = title.trim().ifBlank { "Talqent Sync" }
+                            if (onCreateAsync != null) {
+                                busy = true
+                                errorMsg = null
+                                onCreateAsync(cleanTitle, schedule, notes) { ok, _, err ->
+                                    busy = false
+                                    if (ok) onBack() else errorMsg = err ?: "Could not create meeting."
+                                }
+                            } else {
+                                onCreate(cleanTitle, schedule, notes)
+                                onBack()
+                            }
                         },
+                        enabled = !busy,
                         modifier = Modifier.fillMaxWidth().height(52.dp).testTag("create_meeting_btn"),
                         shape = PillShape,
                         colors = ButtonDefaults.buttonColors(containerColor = g.brand, contentColor = g.onBrand)
-                    ) { Text("Create Meeting Room") }
+                    ) {
+                        if (busy) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = g.onBrand)
+                        } else {
+                            Text("Create Meeting")
+                        }
+                    }
                 }
             }
         }

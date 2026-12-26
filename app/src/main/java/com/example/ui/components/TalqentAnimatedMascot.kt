@@ -1130,7 +1130,7 @@ private fun DrawScope.buildGhostPath(
     }
 }
 
-private fun DrawScope.drawTalqentGhostSilhouetteEcho(w: Float, h: Float, t: Float, alpha: Float) {
+internal fun DrawScope.drawTalqentGhostSilhouetteEcho(w: Float, h: Float, t: Float, alpha: Float) {
     val path = buildGhostPath(w, h, t, dragLagX = -0.16f, dragLagY = 0f)
     drawPath(
         path = path,
@@ -1147,7 +1147,7 @@ private fun DrawScope.drawTalqentGhostSilhouetteEcho(w: Float, h: Float, t: Floa
  * - Clipped volumetric dome gradient, left-bottom terminator core shadow, sculpted tail-scallop creases,
  *   individual lobe belly highlights, subsurface lavender glow, cool sky bounce rim, & wet-glass crown glint
  */
-private fun DrawScope.drawTalqentGhostBody(
+internal fun DrawScope.drawTalqentGhostBody(
     w: Float,
     h: Float,
     t: Float,
@@ -1329,7 +1329,7 @@ private fun DrawScope.drawTalqentGhostBody(
 }
 
 /** Dual-layered glossy indigo eyes with socket AO, bottom iris bounce, and crisp catchlights. */
-private fun DrawScope.drawExpressiveEyes(
+internal fun DrawScope.drawExpressiveEyes(
     w: Float,
     h: Float,
     shiftX: Float,
@@ -1337,7 +1337,9 @@ private fun DrawScope.drawExpressiveEyes(
     blinkAmount: Float,
     mood: MascotMood,
     bodyReveal: Float,
-    alpha: Float
+    alpha: Float,
+    eyeScaleX: Float = 1f,
+    eyeScaleY: Float = 1f
 ) {
     if (alpha <= 0.02f) return
     val leftBaseX = w * (0.40f + 0.16f * bodyReveal) + shiftX
@@ -1389,8 +1391,8 @@ private fun DrawScope.drawExpressiveEyes(
         }
         else -> {
             val openScale = (1f - blinkAmount * 0.90f).coerceAtLeast(0.10f)
-            val eyeW = w * 0.088f
-            val eyeH = h * 0.120f * openScale
+            val eyeW = w * 0.088f * eyeScaleX
+            val eyeH = h * 0.120f * openScale * eyeScaleY
 
             listOf(Offset(leftBaseX, leftBaseY), Offset(rightBaseX, rightBaseY)).forEachIndexed { idx, c ->
                 val sizeMul = if (idx == 0) 1.0f else 0.91f

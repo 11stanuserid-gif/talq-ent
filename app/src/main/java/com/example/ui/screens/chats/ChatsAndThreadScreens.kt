@@ -89,11 +89,14 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -139,7 +142,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalUriHandler
 import com.example.data.remote.BackendAppVersion
 import com.example.ui.components.AppUpdateDialog
-import com.example.ui.components.ChatAiToolsDialog
 import com.example.ui.components.isUpdateAvailable
 import com.example.ui.components.launchAppUpdate
 import com.example.ui.components.rememberInstalledAppVersion
@@ -157,6 +159,7 @@ import com.example.ui.components.GlassPill
 import com.example.ui.components.GlassRowItem
 import com.example.ui.components.GlassSubHeader
 import com.example.ui.components.GlassToggleRow
+import com.example.ui.components.SeamlessGlassSheet
 import com.example.ui.components.MascotMood
 import com.example.ui.components.MentionSuggestionsCard
 import com.example.ui.components.MessageContextMenuDialog
@@ -171,6 +174,7 @@ import com.example.ui.components.TalqentEmptyState
 import com.example.ui.components.TalqentFilterChip
 import com.example.ui.components.TalqentMascotState
 import com.example.ui.components.VoiceRecorderBar
+import com.example.ui.components.highlightSearchMatch
 import com.example.ui.components.liquidTouch
 import com.example.ui.components.rememberDebouncedText
 import com.example.ui.navigation.TalqentRoutes
@@ -182,13 +186,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Screen 15: Talqent — Chats (Glass) — exact layout parity */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatsScreen(
     conversationsState: UiState<List<Conversation>>,
     activeFilter: String,
     onFilterChange: (String) -> Unit,
     onOpenChat: (String) -> Unit,
-    onOpenAi: () -> Unit,
     onNavigate: (String) -> Unit,
     onTogglePin: (String, Boolean) -> Unit = { _, _ -> },
     onToggleMute: (String, Boolean) -> Unit = { _, _ -> },
@@ -197,7 +201,10 @@ fun ChatsScreen(
     backendVersion: BackendAppVersion? = null,
     checkingUpdate: Boolean = false,
     onCheckUpdate: () -> Unit = {},
-    onRetry: () -> Unit = {}
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
+    onRetry: () -> Unit = {},
+    typingChats: Map<String, String> = emptyMap()
 ) {
     val g = LocalTalqentGlass.current
     val context = LocalContext.current
@@ -295,14 +302,6 @@ fun ChatsScreen(
                                     expanded = menuExpanded,
                                     onDismissRequest = { menuExpanded = false }
                                 ) {
-                                    DropdownMenuItem(
-                                        text = { Text("Talqent AI") },
-                                        leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = g.brand) },
-                                        onClick = {
-                                            menuExpanded = false
-                                            onOpenAi()
-                                        }
-                                    )
                                     listOf(
                                         Triple("Status", Icons.Rounded.Circle, TalqentRoutes.STATUS),
                                         Triple("New Group", Icons.Rounded.GroupAdd, TalqentRoutes.NEW_GROUP),
@@ -313,7 +312,7 @@ fun ChatsScreen(
                                         Triple("Drafts", Icons.Rounded.Drafts, TalqentRoutes.DRAFTS),
                                         Triple("Scheduled", Icons.Rounded.ScheduleSend, TalqentRoutes.SCHEDULED_MESSAGES),
                                         Triple("Starred Messages", Icons.Rounded.Star, TalqentRoutes.STARRED_MESSAGES),
-                                        Triple("Connect Nearby", Icons.Rounded.Radar, TalqentRoutes.CONNECT_NEARBY),
+                                        Triple("Find by @username", Icons.Rounded.Radar, TalqentRoutes.CONNECT_NEARBY),
                                         Triple("Tools", Icons.Rounded.Widgets, TalqentRoutes.TOOLS),
                                         Triple("Settings", Icons.Rounded.Settings, TalqentRoutes.SETTINGS)
                                     ).forEach { (label, icon, route) ->
@@ -364,12 +363,22 @@ fun ChatsScreen(
                         }
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(g.glassDivider)
-                )
+                if (isRefreshing) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp),
+                        color = g.brand,
+                        trackColor = g.glassDivider
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(g.glassDivider)
+                    )
+                }
             }
 
             // Full-Height Frosted Glass Conversation Card (responsive width + skeleton + stable keys)
@@ -377,14 +386,14 @@ fun ChatsScreen(
                 is UiState.Loading -> {
                     ResponsiveGlassContainer(
                         maxWidth = 640.dp,
+                        fillHeight = true,
                         modifier = Modifier.weight(1f)
                     ) {
-                        GlassPanel(
-                            cornerRadius = 24.dp,
-                            contentPadding = PaddingValues(0.dp),
+                        SeamlessGlassSheet(
+                            cornerRadius = 26.dp,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 14.dp)
+                                .padding(start = 10.dp, end = 10.dp, top = 10.dp)
                         ) {
                             ChatListSkeleton(rows = 7)
                         }
@@ -393,14 +402,14 @@ fun ChatsScreen(
                 is UiState.Error -> {
                     ResponsiveGlassContainer(
                         maxWidth = 640.dp,
+                        fillHeight = true,
                         modifier = Modifier.weight(1f)
                     ) {
-                        GlassPanel(
-                            cornerRadius = 24.dp,
-                            contentPadding = PaddingValues(0.dp),
+                        SeamlessGlassSheet(
+                            cornerRadius = 26.dp,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 14.dp)
+                                .padding(start = 10.dp, end = 10.dp, top = 10.dp)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -435,64 +444,76 @@ fun ChatsScreen(
                     }
                     ResponsiveGlassContainer(
                         maxWidth = 640.dp,
+                        fillHeight = true,
                         modifier = Modifier.weight(1f)
                     ) {
-                        GlassPanel(
-                            cornerRadius = 24.dp,
-                            contentPadding = PaddingValues(0.dp),
+                        SeamlessGlassSheet(
+                            cornerRadius = 26.dp,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 14.dp)
+                                .padding(start = 10.dp, end = 10.dp, top = 10.dp)
                         ) {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(
-                                    start = 8.dp,
-                                    end = 8.dp,
-                                    top = 6.dp,
-                                    bottom = 112.dp
-                                )
+                            PullToRefreshBox(
+                                isRefreshing = isRefreshing,
+                                onRefresh = onRefresh,
+                                modifier = Modifier.fillMaxSize()
                             ) {
-                                if (visible.isEmpty()) {
-                                    item(key = "chats_empty_state") {
-                                        TalqentMascotState(
-                                            mood = if (activeFilter != "all") MascotMood.CURIOUS else MascotMood.QUIET,
-                                            title = if (activeFilter != "all") "No matching chats" else "All quiet here",
-                                            subtitle = if (activeFilter != "all") {
-                                                "No conversations in this filter right now."
-                                            } else {
-                                                "Connect with an agent code, @username, or join a group to start messaging."
-                                            },
-                                            actionLabel = if (activeFilter != "all") "Show all" else "Connect by Code",
-                                            onAction = {
-                                                if (activeFilter != "all") onFilterChange("all")
-                                                else onNavigate(TalqentRoutes.CONNECT_NEARBY)
-                                            },
-                                            mascotSize = 92.dp,
-                                            modifier = Modifier.padding(top = 24.dp)
-                                        )
-                                    }
-                                } else {
-                                    items(
-                                        items = visible,
-                                        key = { it.id }
-                                    ) { conv ->
-                                        Column {
-                                            SwipeableConversationRow(
-                                                pinned = conv.pinned,
-                                                muted = conv.muted,
-                                                hasUnread = conv.unreadCount > 0L,
-                                                onTogglePin = { onTogglePin(conv.id, !conv.pinned) },
-                                                onToggleRead = { onToggleRead(conv.id, conv.unreadCount > 0L) },
-                                                onToggleMute = { onToggleMute(conv.id, !conv.muted) },
-                                                onArchive = { onArchive(conv.id) }
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = 8.dp,
+                                        end = 8.dp,
+                                        top = 6.dp,
+                                        bottom = 112.dp
+                                    )
+                                ) {
+                                    if (visible.isEmpty()) {
+                                        item(key = "chats_empty_state") {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillParentMaxSize()
+                                                    .padding(bottom = 84.dp),
+                                                contentAlignment = Alignment.Center
                                             ) {
-                                                ConversationRow(
-                                                    conv = conv,
-                                                    onClick = { onOpenChat(conv.id) }
+                                                TalqentEmptyState(
+                                                    icon = Icons.Outlined.ChatBubbleOutline,
+                                                    title = if (activeFilter != "all") "No matching chats" else "All quiet here",
+                                                    subtitle = if (activeFilter != "all") {
+                                                        "No conversations in this filter right now."
+                                                    } else {
+                                                        "Find someone by @username or join a group to start messaging."
+                                                    },
+                                                    actionLabel = if (activeFilter != "all") "Show all" else "Find by @username",
+                                                    onAction = {
+                                                        if (activeFilter != "all") onFilterChange("all")
+                                                        else onNavigate(TalqentRoutes.CONNECT_NEARBY)
+                                                    }
                                                 )
                                             }
-                                            if (conv.id != visible.last().id) GlassDivider()
+                                        }
+                                    } else {
+                                        items(
+                                            items = visible,
+                                            key = { it.id }
+                                        ) { conv ->
+                                            Column {
+                                                SwipeableConversationRow(
+                                                    pinned = conv.pinned,
+                                                    muted = conv.muted,
+                                                    hasUnread = conv.unreadCount > 0L,
+                                                    onTogglePin = { onTogglePin(conv.id, !conv.pinned) },
+                                                    onToggleRead = { onToggleRead(conv.id, conv.unreadCount > 0L) },
+                                                    onToggleMute = { onToggleMute(conv.id, !conv.muted) },
+                                                    onArchive = { onArchive(conv.id) }
+                                                ) {
+                                                    ConversationRow(
+                                                        conv = conv,
+                                                        typingName = typingChats[conv.id],
+                                                        onClick = { onOpenChat(conv.id) }
+                                                    )
+                                                }
+                                                if (conv.id != visible.last().id) GlassDivider()
+                                            }
                                         }
                                     }
                                 }
@@ -506,10 +527,17 @@ fun ChatsScreen(
 }
 
 @Composable
-internal fun ConversationRow(conv: Conversation, onClick: () -> Unit) {
+internal fun ConversationRow(
+    conv: Conversation,
+    typingName: String? = null,
+    highlightQuery: String = "",
+    onClick: () -> Unit
+) {
     val g = LocalTalqentGlass.current
     val isSaved = conv.title.equals("Saved Messages", ignoreCase = true)
+    val isTyping = !typingName.isNullOrBlank()
     val showDoneTick = !isSaved &&
+        !isTyping &&
         conv.unreadCount == 0L &&
         !conv.online &&
         conv.draftText.isBlank() &&
@@ -545,7 +573,8 @@ internal fun ConversationRow(conv: Conversation, onClick: () -> Unit) {
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = conv.title,
+                        text = if (highlightQuery.isNotBlank()) highlightSearchMatch(conv.title, highlightQuery, g.brand)
+                        else androidx.compose.ui.text.AnnotatedString(conv.title),
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -597,11 +626,23 @@ internal fun ConversationRow(conv: Conversation, onClick: () -> Unit) {
                         )
                         Spacer(Modifier.width(4.dp))
                     }
+                    val previewText = when {
+                        isTyping -> if (conv.kind == "group" || conv.kind == "channel") "$typingName typing..." else "typing..."
+                        conv.draftText.isNotBlank() -> "Draft: ${conv.draftText}"
+                        else -> conv.lastMessage.ifBlank { "No messages yet" }
+                    }
                     Text(
-                        text = if (conv.draftText.isNotBlank()) "Draft: ${conv.draftText}"
-                        else conv.lastMessage.ifBlank { "No messages yet" },
+                        text = if (!isTyping && highlightQuery.isNotBlank()) {
+                            highlightSearchMatch(previewText, highlightQuery, g.brand)
+                        } else {
+                            androidx.compose.ui.text.AnnotatedString(previewText)
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (conv.draftText.isNotBlank()) g.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = when {
+                            isTyping -> g.brand
+                            conv.draftText.isNotBlank() -> g.warning
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -666,7 +707,8 @@ fun ChatScreen(
     onGenerateSmartReplies: () -> Unit = {},
     onTranslateText: (String, String) -> Unit = { _, _ -> },
     onClearAiTools: () -> Unit = {},
-    showBackButton: Boolean = true
+    showBackButton: Boolean = true,
+    typingName: String? = null
 ) {
     val g = LocalTalqentGlass.current
     val context = LocalContext.current
@@ -689,8 +731,6 @@ fun ChatScreen(
     var selectedIds by remember(conversationId) { mutableStateOf(setOf<String>()) }
     var showForwardDialog by remember { mutableStateOf(false) }
     var showTimerDialog by remember { mutableStateOf(false) }
-    var showAiDialog by remember { mutableStateOf(false) }
-    var aiTranslateSeed by remember { mutableStateOf("") }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     val sendSwooshProgress = remember { Animatable(1f) }
     var micGranted by remember {
@@ -805,14 +845,7 @@ fun ChatScreen(
                 }
             } else null,
             onDelete = { onDeleteMessage(target.id) },
-            onSelect = { selectedIds = setOf(target.id) },
-            onTranslate = if (target.kind == "text") {
-                {
-                    onClearAiTools()
-                    aiTranslateSeed = target.text
-                    showAiDialog = true
-                }
-            } else null
+            onSelect = { selectedIds = setOf(target.id) }
         )
     }
 
@@ -835,25 +868,6 @@ fun ChatScreen(
                 selectedIds = emptySet()
             },
             onDismiss = { showForwardDialog = false }
-        )
-    }
-
-    if (showAiDialog) {
-        ChatAiToolsDialog(
-            initialTranslateText = aiTranslateSeed,
-            isBusy = aiBusy,
-            summaryText = aiSummary,
-            smartReplies = aiSmartReplies,
-            translatedText = aiTranslation,
-            errorMessage = aiError,
-            onSummarize = onSummarizeChat,
-            onGenerateReplies = onGenerateSmartReplies,
-            onTranslate = onTranslateText,
-            onUseReply = { reply -> inputText = reply },
-            onDismiss = {
-                showAiDialog = false
-                aiTranslateSeed = ""
-            }
         )
     }
 
@@ -965,33 +979,20 @@ fun ChatScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 val activeTimer = conversation?.disappearingTimer ?: "Off"
+                                val hasTyping = !typingName.isNullOrBlank()
                                 Text(
                                     text = when {
+                                        hasTyping -> if (isGroup) "$typingName is typing..." else "typing..."
                                         activeTimer != "Off" -> "Disappearing · $activeTimer"
                                         conversation?.online == false -> conversation.subtitle.ifBlank { "last seen recently" }
                                         else -> "online"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (activeTimer != "Off" || conversation?.online == true) g.brand else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (hasTyping || activeTimer != "Off" || conversation?.online == true) g.brand else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        }
-                        IconButton(
-                            onClick = {
-                                onClearAiTools()
-                                aiTranslateSeed = messages.lastOrNull { !it.outgoing && it.kind == "text" }?.text.orEmpty()
-                                showAiDialog = true
-                            },
-                            modifier = Modifier.testTag("chat_ai_tools_btn")
-                        ) {
-                            Icon(
-                                Icons.Rounded.AutoAwesome,
-                                contentDescription = "Talqent AI tools",
-                                tint = g.brand,
-                                modifier = Modifier.size(20.dp)
-                            )
                         }
                         IconButton(
                             onClick = { showTimerDialog = true },
@@ -1116,6 +1117,7 @@ fun ChatScreen(
             // Message Stream (responsive width + swipe-to-reply + unread divider + scroll-to-bottom pill)
             ResponsiveGlassContainer(
                 maxWidth = 680.dp,
+                fillHeight = true,
                 modifier = Modifier.weight(1f)
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -2023,11 +2025,11 @@ fun ContactInfoScreen(
                 }
                 item {
                     GlassPanel(contentPadding = PaddingValues(8.dp)) {
-                        GlassRowItem(Icons.Rounded.PhotoLibrary, "Media, Links & Docs", "Shared photos, notes, and clips", onClick = onOpenMedia, testTag = "contact_media_row")
+                        GlassRowItem(Icons.Rounded.PhotoLibrary, "Media, Links & Docs", onClick = onOpenMedia, testTag = "contact_media_row")
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.Star, "Starred Messages", "Saved moments in this thread", onClick = onOpenStarred, testTag = "contact_starred_row")
+                        GlassRowItem(Icons.Rounded.Star, "Starred Messages", onClick = onOpenStarred, testTag = "contact_starred_row")
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.BarChart, "Channel & Activity Stats", "Growth, views, and reach", onClick = onOpenChannelStats, testTag = "contact_stats_row")
+                        GlassRowItem(Icons.Rounded.BarChart, "Channel & Activity Stats", onClick = onOpenChannelStats, testTag = "contact_stats_row")
                     }
                 }
                 item {
@@ -2043,10 +2045,10 @@ fun ContactInfoScreen(
                 }
                 item {
                     GlassPanel(contentPadding = PaddingValues(8.dp)) {
-                        GlassRowItem(Icons.Rounded.Block, "Block or Manage Access", "Review blocked accounts", iconTint = g.danger, onClick = onOpenBlocked, testTag = "contact_block_row")
+                        GlassRowItem(Icons.Rounded.Block, "Block or Manage Access", iconTint = g.danger, onClick = onOpenBlocked, testTag = "contact_block_row")
                         if (onReport != null) {
                             GlassDivider()
-                            GlassRowItem(Icons.Rounded.Block, "Report Conversation", "Submit abuse report to moderation", iconTint = g.danger, onClick = onReport, testTag = "contact_report_row")
+                            GlassRowItem(Icons.Rounded.Block, "Report Conversation", iconTint = g.danger, onClick = onReport, testTag = "contact_report_row")
                         }
                     }
                 }

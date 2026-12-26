@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -52,11 +53,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,6 +72,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -86,15 +90,23 @@ import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.PillShape
 import com.example.ui.theme.PureWhite
 
+private val LocalInsideGlassCanvas = staticCompositionLocalOf { false }
+
 /**
  * Full-bleed monochrome glass canvas.
- * Skips Canvas allocations on default pure-white mode for maximum 120fps responsiveness.
+ * Draws the backdrop once at the root and skips nested overdraw during screen transitions.
  */
 @Composable
 fun GlassCanvas(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
+    if (LocalInsideGlassCanvas.current) {
+        Box(modifier = modifier.fillMaxSize()) {
+            content()
+        }
+        return
+    }
     val g = LocalTalqentGlass.current
     val baseGradient = remember(g.isDark) {
         if (g.isDark) {
@@ -191,8 +203,10 @@ fun GlassCanvas(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize().then(canvasBgModifier)) {
-        content()
+    CompositionLocalProvider(LocalInsideGlassCanvas provides true) {
+        Box(modifier = modifier.fillMaxSize().then(canvasBgModifier)) {
+            content()
+        }
     }
 }
 
@@ -265,6 +279,72 @@ fun GlassPanel(
             }
     ) {
         Column(modifier = Modifier.padding(contentPadding), content = content)
+    }
+}
+
+/**
+ * Full-height frosted glass sheet with rounded top corners only,
+ * flowing seamlessly flush to the bottom edge behind the floating dock
+ * (no floating bottom cutoff or rounded bottom border).
+ */
+@Composable
+fun SeamlessGlassSheet(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 26.dp,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    content: @Composable BoxScope.() -> Unit
+) {
+    val g = LocalTalqentGlass.current
+    val shape = remember(cornerRadius) {
+        RoundedCornerShape(topStart = cornerRadius, topEnd = cornerRadius)
+    }
+    val sheen = remember(g.glassPanel, g.glassPanelBottom) {
+        Brush.verticalGradient(listOf(g.glassPanel, g.glassPanelBottom))
+    }
+    val diagonalGlare = remember(g.isDark) {
+        if (g.isDark) {
+            Brush.linearGradient(colors = listOf(Color(0x16FFFFFF), Color.Transparent, Color(0x06FFFFFF)))
+        } else {
+            Brush.linearGradient(colors = listOf(Color(0x60FFFFFF), Color(0x14FFFFFF), Color.Transparent))
+        }
+    }
+    val topBevel = if (g.isDark) Color(0x42FFFFFF) else Color(0xFFFFFFFF)
+    val sideHairline = if (g.isDark) Color(0x22FFFFFF) else Color(0x1C0B0B0D)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(brush = sheen)
+            .background(brush = diagonalGlare)
+            .drawWithCache {
+                val r = cornerRadius.toPx()
+                val strokePx = 1.dp.toPx()
+                onDrawWithContent {
+                    drawContent()
+                    // Side edges stopping flush at the bottom (no bottom border)
+                    drawLine(
+                        color = sideHairline,
+                        start = Offset(strokePx / 2f, r),
+                        end = Offset(strokePx / 2f, size.height),
+                        strokeWidth = strokePx
+                    )
+                    drawLine(
+                        color = sideHairline,
+                        start = Offset(size.width - strokePx / 2f, r),
+                        end = Offset(size.width - strokePx / 2f, size.height),
+                        strokeWidth = strokePx
+                    )
+                    // Subtle top curved glass highlight
+                    drawLine(
+                        color = topBevel,
+                        start = Offset(r, strokePx / 2f),
+                        end = Offset(size.width - r, strokePx / 2f),
+                        strokeWidth = strokePx
+                    )
+                }
+            }
+    ) {
+        Box(modifier = Modifier.fillMaxSize().padding(contentPadding), content = content)
     }
 }
 
@@ -725,26 +805,37 @@ fun FloatingGlassDock(
                     } else {
                         targetX
                     },
-                    animationSpec = if (isDragging || g.reduceMotion) {
-                        tween(durationMillis = if (isDragging) 0 else 90)
-                    } else {
-                        spring(dampingRatio = 0.68f, stiffness = 380f)
+                    animationSpec = when {
+                        isDragging -> tween(durationMillis = 0)
+                        g.reduceMotion -> tween(durationMillis = 170, easing = FastOutSlowInEasing)
+                        else -> spring(dampingRatio = 0.78f, stiffness = 420f)
                     },
                     label = "dock_liquid_glide"
                 )
-                val travelDelta = kotlin.math.abs((targetX - animatedX).value)
-                val stretchExtra = if (g.reduceMotion) 0.dp else (travelDelta * 0.28f + if (isDragging) 6f else 0f).coerceAtMost(20f).dp
-                val capsuleBorder = Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = if (g.isDark) 0.50f else 0.35f), Color.Transparent)
-                )
+                val pillWidthPx = with(density) { pillWidth.toPx() }.coerceAtLeast(1f)
+                val maxTranslatePx = with(density) { (maxWidth - pillWidth).coerceAtLeast(0.dp).toPx() }
+                val capsuleBorder = remember(g.isDark) {
+                    Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = if (g.isDark) 0.50f else 0.35f), Color.Transparent)
+                    )
+                }
 
-                // Gliding liquid glass active capsule with live drag + elastic droplet stretch
+                // Gliding liquid glass active capsule driven purely on GPU layer (zero layout thrash)
                 Box(
                     modifier = Modifier
-                        .offset(x = (animatedX - stretchExtra / 2f).coerceIn(0.dp, (maxWidth - pillWidth - stretchExtra).coerceAtLeast(0.dp)))
-                        .width(pillWidth + stretchExtra)
+                        .width(pillWidth)
                         .height(44.dp)
                         .align(Alignment.CenterStart)
+                        .graphicsLayer {
+                            val currentPx = with(density) { animatedX.toPx() }.coerceIn(0f, maxTranslatePx)
+                            val targetPx = with(density) { targetX.toPx() }
+                            val travelFrac = (kotlin.math.abs(targetPx - currentPx) / pillWidthPx).coerceIn(0f, 1f)
+                            translationX = currentPx
+                            if (!g.reduceMotion) {
+                                scaleX = 1f + travelFrac * 0.14f + if (isDragging) 0.05f else 0f
+                                scaleY = 1f - travelFrac * 0.04f
+                            }
+                        }
                         .shadow(
                             elevation = 6.dp,
                             shape = PillShape,

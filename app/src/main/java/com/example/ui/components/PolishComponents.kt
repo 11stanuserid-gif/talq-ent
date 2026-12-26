@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -52,7 +53,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -81,20 +87,49 @@ fun rememberDebouncedText(value: String, delayMillis: Long = 220L): String {
 @Composable
 fun ResponsiveGlassContainer(
     maxWidth: Dp = 640.dp,
+    fillHeight: Boolean = false,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     Box(
         modifier = modifier.fillMaxWidth(),
-        contentAlignment = Alignment.TopCenter
+        contentAlignment = Alignment.TopCenter,
+        propagateMinConstraints = fillHeight
     ) {
         Box(
             modifier = Modifier
                 .widthIn(max = maxWidth)
                 .fillMaxWidth()
+                .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
         ) {
             content()
         }
+    }
+}
+
+/** Highlights matching search substrings cleanly in real-time search lists. */
+fun highlightSearchMatch(
+    text: String,
+    query: String,
+    highlightColor: Color
+): AnnotatedString {
+    val cleanQuery = query.trim()
+    if (cleanQuery.isEmpty() || text.isEmpty()) return AnnotatedString(text)
+    val startIdx = text.indexOf(cleanQuery, ignoreCase = true)
+    if (startIdx < 0) return AnnotatedString(text)
+    val endIdx = (startIdx + cleanQuery.length).coerceAtMost(text.length)
+    return buildAnnotatedString {
+        if (startIdx > 0) append(text.substring(0, startIdx))
+        withStyle(
+            SpanStyle(
+                color = highlightColor,
+                fontWeight = FontWeight.SemiBold,
+                background = highlightColor.copy(alpha = 0.14f)
+            )
+        ) {
+            append(text.substring(startIdx, endIdx))
+        }
+        if (endIdx < text.length) append(text.substring(endIdx))
     }
 }
 

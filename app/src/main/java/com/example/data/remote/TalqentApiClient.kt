@@ -20,6 +20,7 @@ object TalqentBackendConfig {
     const val WS_BASE_URL = "wss://chat.coinivo.bond"
     const val HEADER_HASH = "x-tq-hash"
     fun inviteUrl(chatCode: String): String = "$BASE_URL/join/${Uri.encode(chatCode)}"
+    fun meetingUrl(meetingCode: String): String = "$BASE_URL/meet/${Uri.encode(meetingCode)}"
     fun fileUrl(fileId: String, raw: Boolean = false): String =
         "$BASE_URL/file/${Uri.encode(fileId)}" + if (raw) "?raw=1" else ""
     fun groupAvatarUrl(chatId: String): String = "$BASE_URL/gavatar/${Uri.encode(chatId)}"
@@ -111,6 +112,35 @@ data class RemoteMeeting(
     val hostName: String,
     val code: String,
     val status: String
+)
+
+data class RemoteSearchAgent(
+    val code: String,
+    val name: String,
+    val username: String
+)
+
+data class RemoteSearchChat(
+    val id: String,
+    val code: String,
+    val title: String,
+    val kind: String,
+    val memberCount: Int = 0,
+    val about: String = ""
+)
+
+data class RemoteSearchMessage(
+    val chatId: String,
+    val chatTitle: String,
+    val text: String,
+    val senderName: String,
+    val timeLabel: String = ""
+)
+
+data class RemoteSearchResponse(
+    val agents: List<RemoteSearchAgent> = emptyList(),
+    val chats: List<RemoteSearchChat> = emptyList(),
+    val messages: List<RemoteSearchMessage> = emptyList()
 )
 
 sealed class LoginApiResult {
@@ -721,6 +751,77 @@ class TalqentApiClient(
     /** `GET /api/search?q=` (authenticated via `x-tq-hash`). */
     suspend fun searchMessages(hash: String, query: String): ApiResult<JSONObject> =
         executeGet("/api/search?q=${Uri.encode(query.trim())}", hash = hash) { it }
+
+    /** Structured live search parsing users/agents, chats/channels, and matching messages. */
+    suspend fun searchRemote(hash: String, query: String): ApiResult<RemoteSearchResponse> =
+        executeGet("/api/search?q=${Uri.encode(query.trim())}", hash = hash) { json ->
+            val agentsArr = json.optJSONArray("agents")
+                ?: json.optJSONArray("users")
+                ?: json.optJSONArray("people")
+                ?: JSONArray()
+            val agents = buildList {
+                for (i in 0 until agentsArr.length()) {
+                    val obj = agentsArr.optJSONObject(i) ?: continue
+                    val code = obj.optString("code").ifBlank { obj.optString("agentCode") }
+                    val name = obj.optString("name").ifBlank { obj.optString("displayName") }.ifBlank { code }
+                    val username = obj.optString("username").ifBlank { obj.optString("handle") }.removePrefix("@")
+                    if (code.isNotBlank() || username.isNotBlank()) {
+                        add(RemoteSearchAgent(code = code, name = name.ifBlank { "@$username" }, username = username))
+                    }
+                }
+            }
+
+            val chatsArr = json.optJSONArray("chats")
+                ?: json.optJSONArray("channels")
+                ?: json.optJSONArray("groups")
+                ?: JSONArray()
+            val chats = buildList {
+                for (i in 0 until chatsArr.length()) {
+                    val obj = chatsArr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").ifBlank { obj.optString("chatId") }
+                    val code = obj.optString("code").ifBlank { obj.optString("chatCode") }
+                    val title = obj.optString("title").ifBlank { obj.optString("name") }.ifBlank { "Chat" }
+                    val kind = obj.optString("kind", obj.optString("type", "group")).lowercase()
+                    if (id.isNotBlank() || code.isNotBlank()) {
+                        add(
+                            RemoteSearchChat(
+                                id = id,
+                                code = code,
+                                title = title,
+                                kind = kind,
+                                memberCount = obj.optInt("memberCount", obj.optInt("members", 0)),
+                                about = obj.optString("about", obj.optString("description", ""))
+                            )
+                        )
+                    }
+                }
+            }
+
+            val msgsArr = json.optJSONArray("messages")
+                ?: json.optJSONArray("results")
+                ?: json.optJSONArray("items")
+                ?: JSONArray()
+            val messages = buildList {
+                for (i in 0 until msgsArr.length()) {
+                    val obj = msgsArr.optJSONObject(i) ?: continue
+                    val text = obj.optString("text").ifBlank { obj.optString("snippet") }
+                    val chatId = obj.optString("chatId").ifBlank { obj.optString("id") }
+                    if (text.isNotBlank() && chatId.isNotBlank()) {
+                        add(
+                            RemoteSearchMessage(
+                                chatId = chatId,
+                                chatTitle = obj.optString("chatTitle").ifBlank { obj.optString("title") }.ifBlank { "Chat" },
+                                text = text,
+                                senderName = obj.optString("senderName").ifBlank { obj.optString("fromName") }.ifBlank { "Member" },
+                                timeLabel = obj.optString("time", obj.optString("createdAt", ""))
+                            )
+                        )
+                    }
+                }
+            }
+
+            RemoteSearchResponse(agents = agents, chats = chats, messages = messages)
+        }
 
     /** `GET /api/status` — alias of `/api/statuses`. */
     suspend fun getStatuses(hash: String): ApiResult<JSONObject> =

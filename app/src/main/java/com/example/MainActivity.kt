@@ -14,8 +14,12 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -202,15 +206,19 @@ private fun TalqentRoot() {
                         }
                         "hash_signup" -> {
                             BackHandler { unauthMode = "intro" }
+                            val signupUsernameCheck by vm.usernameCheckState.collectAsStateWithLifecycle()
                             HashSignupScreen(
                                 initialHash = remember { vm.generateFreshHash() },
                                 isSignedInRotate = false,
+                                usernameCheckState = signupUsernameCheck,
+                                onCheckUsername = { handle -> vm.checkUsernameAvailability(handle, "") },
+                                onResetUsernameCheck = vm::resetUsernameCheckState,
                                 onGenerateHash = vm::generateFreshHash,
                                 onCreateOrSave = { name, hash ->
                                     vm.createHashAccount(name, hash)
                                 },
-                                onRegisterLive = { name, fallbackHash, onDone ->
-                                    vm.registerWithBackend(name, fallbackHash) { onDone() }
+                                onRegisterLive = { name, username, fallbackHash, onDone ->
+                                    vm.registerWithBackend(name, username, fallbackHash, onDone)
                                 },
                                 onOpenLogin = { unauthMode = "hash_login" },
                                 onBack = { unauthMode = "intro" }
@@ -272,9 +280,19 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
     val twoFactorBackupCodes by vm.twoFactorBackupCodes.collectAsStateWithLifecycle()
     val twoFactorBusy by vm.twoFactorBusy.collectAsStateWithLifecycle()
     val twoFactorError by vm.twoFactorError.collectAsStateWithLifecycle()
+    val isRefreshingChats by vm.isRefreshingChats.collectAsStateWithLifecycle()
+    val isRefreshingCalls by vm.isRefreshingCalls.collectAsStateWithLifecycle()
+    val isRefreshingMeetings by vm.isRefreshingMeetings.collectAsStateWithLifecycle()
+    val usernameCheckState by vm.usernameCheckState.collectAsStateWithLifecycle()
+    val liveSearchState by vm.liveSearchState.collectAsStateWithLifecycle()
+    val discoveredChannels by vm.discoveredChannels.collectAsStateWithLifecycle()
+    val typingChats by vm.typingChats.collectAsStateWithLifecycle()
+    val activeCallSession by vm.activeCallSession.collectAsStateWithLifecycle()
 
     val conversations = (conversationsState as? UiState.Success)?.data ?: emptyList()
-    val unreadTotal = conversations.filter { !it.archived && !it.hidden && it.kind != "saved" }.sumOf { it.unreadCount }.toInt()
+    val unreadTotal = remember(conversations) {
+        conversations.filter { !it.archived && !it.hidden && it.kind != "saved" }.sumOf { it.unreadCount }.toInt()
+    }
     var splitConvId by remember { mutableStateOf<String?>(null) }
 
     TalqentTheme(
@@ -341,34 +359,90 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
             )
         }
 
+        val tabOrder = remember {
+            mapOf(
+                TalqentRoutes.CHATS to 0,
+                TalqentRoutes.CALLS to 1,
+                TalqentRoutes.VIDEO to 2,
+                TalqentRoutes.PROFILE to 3
+            )
+        }
+
+        GlassCanvas(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize()) {
             NavHost(
                 navController = navController,
                 startDestination = TalqentRoutes.CHATS,
                 modifier = Modifier.fillMaxSize(),
                 enterTransition = {
-                    val isTabSwitch = initialState.destination.route in primaryTabsSet &&
-                        targetState.destination.route in primaryTabsSet
-                    if (isTabSwitch) EnterTransition.None
-                    else slideInHorizontally(tween(170, easing = FastOutSlowInEasing)) { it / 6 } + fadeIn(tween(130))
+                    val from = initialState.destination.route
+                    val to = targetState.destination.route
+                    val isTabSwitch = from in primaryTabsSet && to in primaryTabsSet
+                    when {
+                        isTabSwitch && prefs.reduceMotion ->
+                            fadeIn(tween(180, easing = FastOutSlowInEasing))
+                        isTabSwitch ->
+                            fadeIn(tween(190, easing = FastOutSlowInEasing)) +
+                                scaleIn(tween(190, easing = FastOutSlowInEasing), initialScale = 0.985f)
+                        prefs.reduceMotion ->
+                            fadeIn(tween(150, easing = FastOutSlowInEasing))
+                        to == TalqentRoutes.SEARCH ->
+                            fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                                slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 20 } +
+                                scaleIn(tween(240, easing = FastOutSlowInEasing), initialScale = 0.985f)
+                        else -> slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 6 } + fadeIn(tween(140))
+                    }
                 },
                 exitTransition = {
-                    val isTabSwitch = initialState.destination.route in primaryTabsSet &&
-                        targetState.destination.route in primaryTabsSet
-                    if (isTabSwitch) ExitTransition.None
-                    else slideOutHorizontally(tween(150, easing = FastOutSlowInEasing)) { -it / 12 } + fadeOut(tween(100))
+                    val from = initialState.destination.route
+                    val to = targetState.destination.route
+                    val isTabSwitch = from in primaryTabsSet && to in primaryTabsSet
+                    when {
+                        isTabSwitch && prefs.reduceMotion ->
+                            fadeOut(tween(150, easing = FastOutSlowInEasing))
+                        isTabSwitch ->
+                            fadeOut(tween(145, easing = FastOutSlowInEasing))
+                        prefs.reduceMotion ->
+                            fadeOut(tween(130, easing = FastOutSlowInEasing))
+                        to == TalqentRoutes.SEARCH ->
+                            fadeOut(tween(160, easing = FastOutSlowInEasing))
+                        else -> slideOutHorizontally(tween(150, easing = FastOutSlowInEasing)) { -it / 12 } + fadeOut(tween(110))
+                    }
                 },
                 popEnterTransition = {
-                    val isTabSwitch = initialState.destination.route in primaryTabsSet &&
-                        targetState.destination.route in primaryTabsSet
-                    if (isTabSwitch) EnterTransition.None
-                    else slideInHorizontally(tween(165, easing = FastOutSlowInEasing)) { -it / 12 } + fadeIn(tween(120))
+                    val from = initialState.destination.route
+                    val to = targetState.destination.route
+                    val isTabSwitch = from in primaryTabsSet && to in primaryTabsSet
+                    when {
+                        isTabSwitch && prefs.reduceMotion ->
+                            fadeIn(tween(180, easing = FastOutSlowInEasing))
+                        isTabSwitch ->
+                            fadeIn(tween(190, easing = FastOutSlowInEasing)) +
+                                scaleIn(tween(190, easing = FastOutSlowInEasing), initialScale = 0.985f)
+                        prefs.reduceMotion ->
+                            fadeIn(tween(150, easing = FastOutSlowInEasing))
+                        from == TalqentRoutes.SEARCH ->
+                            fadeIn(tween(190, easing = FastOutSlowInEasing))
+                        else -> slideInHorizontally(tween(175, easing = FastOutSlowInEasing)) { -it / 12 } + fadeIn(tween(130))
+                    }
                 },
                 popExitTransition = {
-                    val isTabSwitch = initialState.destination.route in primaryTabsSet &&
-                        targetState.destination.route in primaryTabsSet
-                    if (isTabSwitch) ExitTransition.None
-                    else slideOutHorizontally(tween(145, easing = FastOutSlowInEasing)) { it / 6 } + fadeOut(tween(100))
+                    val from = initialState.destination.route
+                    val to = targetState.destination.route
+                    val isTabSwitch = from in primaryTabsSet && to in primaryTabsSet
+                    when {
+                        isTabSwitch && prefs.reduceMotion ->
+                            fadeOut(tween(150, easing = FastOutSlowInEasing))
+                        isTabSwitch ->
+                            fadeOut(tween(145, easing = FastOutSlowInEasing))
+                        prefs.reduceMotion ->
+                            fadeOut(tween(130, easing = FastOutSlowInEasing))
+                        from == TalqentRoutes.SEARCH ->
+                            fadeOut(tween(200, easing = FastOutSlowInEasing)) +
+                                slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { it / 20 } +
+                                scaleOut(tween(200, easing = FastOutSlowInEasing), targetScale = 0.985f)
+                        else -> slideOutHorizontally(tween(155, easing = FastOutSlowInEasing)) { it / 6 } + fadeOut(tween(110))
+                    }
                 }
             ) {
                 // Primary 4 Tabs
@@ -397,12 +471,14 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                                         onToggleRead = { id, hasUnread ->
                                             if (hasUnread) vm.markConversationRead(id) else vm.markConversationUnread(id)
                                         },
-                                        onOpenAi = { navController.navigate(TalqentRoutes.AI_ASSISTANT) },
                                         onNavigate = { route -> navController.navigate(route) },
                                         backendVersion = backendVersion,
                                         checkingUpdate = checkingUpdate,
                                         onCheckUpdate = { vm.checkForAppUpdate(manual = true) },
-                                        onRetry = { vm.syncRemoteChats() }
+                                        isRefreshing = isRefreshingChats,
+                                        onRefresh = { vm.syncRemoteChats(manual = true) },
+                                        onRetry = { vm.syncRemoteChats(manual = true) },
+                                        typingChats = typingChats
                                     )
                                 }
                                 Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(g.glassDivider))
@@ -417,8 +493,8 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                                                     TalqentEmptyState(
                                                         icon = Icons.Outlined.ChatBubbleOutline,
                                                         title = "No conversation selected",
-                                                        subtitle = "Connect with an agent code or @username to start chatting.",
-                                                        actionLabel = "Connect by Code",
+                                                        subtitle = "Find someone by @username to start chatting.",
+                                                        actionLabel = "Find by @username",
                                                         onAction = { navController.navigate(TalqentRoutes.CONNECT_NEARBY) }
                                                     )
                                                 }
@@ -443,7 +519,7 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                                             onOpenCamera = { navController.navigate(TalqentRoutes.camera(activeConvId)) },
                                             onOpenVideoNote = { navController.navigate(TalqentRoutes.videoNote(activeConvId)) },
                                             onStartCall = { peer, media ->
-                                                vm.logCall(peer, media, "outgoing", "In progress")
+                                                vm.startOutgoingCall(peer, media)
                                                 navController.navigate(TalqentRoutes.activeCall(peer, media))
                                             },
                                             onEditMessage = { msgId, txt -> vm.editMessage(activeConvId, msgId, txt) },
@@ -462,7 +538,8 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                                             onSummarizeChat = { vm.summarizeChat(activeConvId) },
                                             onGenerateSmartReplies = { vm.generateChatSmartReplies(activeConvId) },
                                             onTranslateText = { txt, lang -> vm.translateChatText(txt, lang) },
-                                            onClearAiTools = vm::clearChatAiState
+                                            onClearAiTools = vm::clearChatAiState,
+                                            typingName = typingChats[activeConvId]
                                         )
                                     }
                                 }
@@ -482,12 +559,14 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                                 onToggleRead = { id, hasUnread ->
                                     if (hasUnread) vm.markConversationRead(id) else vm.markConversationUnread(id)
                                 },
-                                onOpenAi = { navController.navigate(TalqentRoutes.AI_ASSISTANT) },
                                 onNavigate = { route -> navController.navigate(route) },
                                 backendVersion = backendVersion,
                                 checkingUpdate = checkingUpdate,
                                 onCheckUpdate = { vm.checkForAppUpdate(manual = true) },
-                                onRetry = { vm.syncRemoteChats() }
+                                isRefreshing = isRefreshingChats,
+                                onRefresh = { vm.syncRemoteChats(manual = true) },
+                                onRetry = { vm.syncRemoteChats(manual = true) },
+                                typingChats = typingChats
                             )
                         }
                     }
@@ -496,8 +575,12 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                     CallsScreen(
                         calls = calls,
                         conversations = conversations,
+                        liveSearchState = liveSearchState,
+                        onSearchQueryChanged = vm::performLiveSearch,
+                        isRefreshing = isRefreshingCalls,
+                        onRefresh = { vm.syncRemoteCallHistory(manual = true) },
                         onStartCall = { peer, media ->
-                            vm.logCall(peer, media, "outgoing", "In progress")
+                            vm.startOutgoingCall(peer, media)
                             navController.navigate(TalqentRoutes.activeCall(peer, media))
                         },
                         onOpenDialpad = { navController.navigate(TalqentRoutes.DIALPAD) },
@@ -505,10 +588,10 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                     )
                 }
                 composable(TalqentRoutes.VIDEO) {
-                    val videoCalls = remember(calls) { calls.filter { it.mediaType == "video" } }
                     VideoScreen(
                         meetings = meetings,
-                        videoCalls = videoCalls,
+                        isRefreshing = isRefreshingMeetings,
+                        onRefresh = { vm.syncRemoteMeetings(manual = true) },
                         onJoinRoom = { room -> navController.navigate(TalqentRoutes.groupCall(room)) },
                         onOpenMeetings = { navController.navigate(TalqentRoutes.MEETINGS) },
                         onOpenScheduleMeeting = { navController.navigate(TalqentRoutes.SCHEDULE_MEETING) }
@@ -537,6 +620,11 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                 composable(TalqentRoutes.SEARCH) {
                     ChatsSearchScreen(
                         conversations = conversations,
+                        allMessages = allMessages,
+                        liveSearchState = liveSearchState,
+                        onSearchQueryChanged = vm::performLiveSearch,
+                        onConnectAgent = vm::connectDirectByCodeAsync,
+                        onJoinChat = vm::joinGroupByCodeAsync,
                         onBack = { navController.popBackStack() },
                         onOpenChat = { id ->
                             vm.markConversationRead(id)
@@ -569,7 +657,7 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                         onOpenCamera = { navController.navigate(TalqentRoutes.camera(convId)) },
                         onOpenVideoNote = { navController.navigate(TalqentRoutes.videoNote(convId)) },
                         onStartCall = { peer, media ->
-                            vm.logCall(peer, media, "outgoing", "In progress")
+                            vm.startOutgoingCall(peer, media)
                             navController.navigate(TalqentRoutes.activeCall(peer, media))
                         },
                         onEditMessage = { msgId, txt -> vm.editMessage(convId, msgId, txt) },
@@ -588,7 +676,8 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                         onSummarizeChat = { vm.summarizeChat(convId) },
                         onGenerateSmartReplies = { vm.generateChatSmartReplies(convId) },
                         onTranslateText = { txt, lang -> vm.translateChatText(txt, lang) },
-                        onClearAiTools = vm::clearChatAiState
+                        onClearAiTools = vm::clearChatAiState,
+                        typingName = typingChats[convId]
                     )
                 }
                 composable(
@@ -602,7 +691,7 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                         onBack = { navController.popBackStack() },
                         onCall = { media ->
                             val peer = conv?.title ?: "Contact"
-                            vm.logCall(peer, media, "outgoing", "In progress")
+                            vm.startOutgoingCall(peer, media)
                             navController.navigate(TalqentRoutes.activeCall(peer, media))
                         },
                         onOpenMedia = { navController.navigate(TalqentRoutes.mediaGallery(convId)) },
@@ -690,7 +779,11 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                 composable(TalqentRoutes.DISCOVER_CHANNELS) {
                     DiscoverChannelsScreen(
                         channels = conversations.filter { it.kind == "channel" },
+                        discoveredChannels = discoveredChannels,
+                        onRefreshDiscover = vm::loadDiscoveredChannels,
                         onJoinByCode = { code -> vm.joinGroupByCode(code) },
+                        onJoinByCodeAsync = vm::joinGroupByCodeAsync,
+                        onJoinDiscoveredAsync = vm::joinDiscoveredChannelAsync,
                         onCreateChannel = { title, about -> vm.createConversation(title, "channel", about) },
                         onOpenChat = { id -> navController.navigate(TalqentRoutes.chat(id)) },
                         onOpenStats = { id -> navController.navigate(TalqentRoutes.channelStats(id)) },
@@ -707,6 +800,7 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                     ChannelStatsScreen(conversation = conv, messages = messages, onBack = { navController.popBackStack() })
                 }
                 composable(TalqentRoutes.JOIN_REQUESTS) {
+                    LaunchedEffect(Unit) { vm.syncJoinRequests() }
                     JoinRequestsScreen(
                         requests = joinRequests,
                         onDecision = vm::handleJoinRequest,
@@ -720,8 +814,16 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                     ConnectNearbyScreen(
                         myAgentCode = remoteAgentCode.orEmpty(),
                         myHandle = profile.handle,
+                        liveSearchState = liveSearchState,
+                        onSearchQueryChanged = vm::performLiveSearch,
                         onConnectByCode = { code -> vm.connectDirectByCode(code) },
                         onJoinGroupByCode = { code -> vm.joinGroupByCode(code) },
+                        onConnectByCodeAsync = vm::connectDirectByCodeAsync,
+                        onJoinGroupByCodeAsync = vm::joinGroupByCodeAsync,
+                        onOpenChat = { id ->
+                            vm.markConversationRead(id)
+                            navController.navigate(TalqentRoutes.chat(id))
+                        },
                         onCopyNotice = vm::showMessage,
                         onBack = { navController.popBackStack() }
                     )
@@ -748,8 +850,9 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                     ActiveCallScreen(
                         peerName = peer,
                         mediaType = media,
+                        callSession = activeCallSession,
                         onEndCall = { duration ->
-                            vm.showMessage("Call ended · $duration")
+                            vm.endActiveCall(duration)
                             navController.popBackStack()
                         }
                     )
@@ -757,7 +860,7 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                 composable(TalqentRoutes.DIALPAD) {
                     DialpadScreen(
                         onCallNumber = { number, media ->
-                            vm.logCall(number, media, "outgoing", "In progress")
+                            vm.startOutgoingCall(number, media)
                             navController.navigate(TalqentRoutes.activeCall(number, media))
                         },
                         onBack = { navController.popBackStack() }
@@ -779,11 +882,16 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                         meetings = meetings,
                         onJoinRoom = { room -> navController.navigate(TalqentRoutes.groupCall(room)) },
                         onOpenSchedule = { navController.navigate(TalqentRoutes.SCHEDULE_MEETING) },
+                        onCopyNotice = vm::showMessage,
                         onBack = { navController.popBackStack() }
                     )
                 }
                 composable(TalqentRoutes.SCHEDULE_MEETING) {
-                    ScheduleMeetingScreen(onCreate = vm::createMeeting, onBack = { navController.popBackStack() })
+                    ScheduleMeetingScreen(
+                        onCreate = vm::createMeeting,
+                        onCreateAsync = vm::createMeetingAsync,
+                        onBack = { navController.popBackStack() }
+                    )
                 }
 
                 // Media & Memories
@@ -985,6 +1093,10 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                 composable(TalqentRoutes.EDIT_PROFILE) {
                     EditProfileScreen(
                         profile = profile,
+                        usernameCheckState = usernameCheckState,
+                        onCheckUsername = vm::checkUsernameAvailability,
+                        onResetUsernameCheck = vm::resetUsernameCheckState,
+                        onSaveProfileAsync = vm::saveProfileWithUsernameAsync,
                         onSave = { updates -> vm.updateProfile(updates, "Profile updated") },
                         onBack = { navController.popBackStack() }
                     )
@@ -1147,6 +1259,7 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                     .navigationBarsPadding()
                     .padding(bottom = if (showDock) 84.dp else 16.dp)
             )
+        }
         }
     }
 }

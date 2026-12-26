@@ -26,6 +26,8 @@ import com.example.data.remote.BackendAppVersion
 import com.example.data.remote.BackendHealth
 import com.example.data.remote.FeatureFlags
 import com.example.data.remote.LoginApiResult
+import com.example.data.remote.RemoteSearchChat
+import com.example.data.remote.RemoteSearchResponse
 import com.example.data.remote.TalqentApiClient
 import com.example.data.remote.TalqentSocketEvent
 import com.example.data.remote.TalqentWebSocketManager
@@ -34,6 +36,7 @@ import com.example.data.repository.TalqentAiRepository
 import com.example.util.BackupCryptoHelper
 import com.example.util.timerLabelToMillis
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +49,109 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.security.MessageDigest
 import java.util.Locale
+
+object TalqentValidation {
+    private val usernameRegex = Regex("^[a-z0-9][a-z0-9_]{2,23}$")
+    private val reservedUsernames = setOf("admin", "support", "system", "talqent", "root", "help", "moderator")
+
+    fun normalizeUsername(raw: String): String =
+        raw.trim().removePrefix("@").trim().lowercase(Locale.US)
+
+    fun validateUsernameFormat(raw: String, allowEmpty: Boolean = true): String? {
+        val clean = normalizeUsername(raw)
+        if (clean.isEmpty()) {
+            return if (allowEmpty) null else "Enter a username (3–24 chars)."
+        }
+        if (clean.length < 3) return "Username must be at least 3 characters."
+        if (clean.length > 24) return "Username can be at most 24 characters."
+        if (clean.contains("__")) return "Avoid double underscores (__) in username."
+        if (!usernameRegex.matches(clean)) {
+            return "Use letters, numbers, or _ (must start with a letter or number)."
+        }
+        if (clean in reservedUsernames) return "\"@$clean\" is a reserved username."
+        return null
+    }
+
+    fun validateDisplayName(raw: String): String? {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return "Enter your display name."
+        if (clean.length < 2) return "Name must be at least 2 characters."
+        if (clean.length > 60) return "Name is too long (max 60 characters)."
+        return null
+    }
+
+    fun validateConnectCode(raw: String): String? {
+        return validateUsernameFormat(raw, allowEmpty = false)
+    }
+
+    /**
+     * Extracts a group/channel invite token strictly from a URL/link
+     * (e.g. https://chat.coinivo.bond/join/<code> or talqent://join/<code>).
+     */
+    fun extractInviteCodeFromUrl(raw: String): String? {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return null
+        val lower = clean.lowercase(Locale.US)
+        val isUrl = lower.startsWith("https://") || lower.startsWith("http://") || lower.startsWith("talqent://")
+        if (!isUrl) return null
+        val uri = runCatching { android.net.Uri.parse(clean) }.getOrNull() ?: return null
+        val segments = uri.pathSegments.filter { it.isNotBlank() }
+        val joinIdx = segments.indexOfFirst { it.equals("join", ignoreCase = true) || it.equals("j", ignoreCase = true) }
+        val token = when {
+            joinIdx >= 0 && joinIdx + 1 < segments.size -> segments[joinIdx + 1]
+            segments.isNotEmpty() -> segments.last()
+            else -> uri.getQueryParameter("code").orEmpty()
+        }.trim()
+        return token.takeIf { it.length >= 3 }
+    }
+
+    /**
+     * Extracts a meeting room identifier from a meeting link/URL
+     * (e.g. https://chat.coinivo.bond/meet/<code> or talqent://meet/<code>).
+     */
+    fun extractMeetingCodeFromUrl(raw: String): String? {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return null
+        val lower = clean.lowercase(Locale.US)
+        val isUrl = lower.startsWith("https://") || lower.startsWith("http://") || lower.startsWith("talqent://")
+        if (!isUrl) return null
+        val uri = runCatching { android.net.Uri.parse(clean) }.getOrNull() ?: return null
+        val segments = uri.pathSegments.filter { it.isNotBlank() }
+        val meetIdx = segments.indexOfFirst {
+            it.equals("meet", ignoreCase = true) || it.equals("room", ignoreCase = true) || it.equals("join", ignoreCase = true)
+        }
+        val token = when {
+            meetIdx >= 0 && meetIdx + 1 < segments.size -> segments[meetIdx + 1]
+            segments.isNotEmpty() -> segments.last()
+            else -> uri.getQueryParameter("room").orEmpty().ifBlank { uri.getQueryParameter("code").orEmpty() }
+        }.trim()
+        return token.takeIf { it.length >= 3 }
+    }
+}
+
+data class ActiveCallSession(
+    val callId: String = "",
+    val peerName: String = "",
+    val mediaType: String = "voice",
+    val status: String = "idle",
+    val detail: String = "",
+    val error: String? = null
+)
+
+sealed class UsernameCheckState {
+    data object Idle : UsernameCheckState()
+    data class Checking(val username: String) : UsernameCheckState()
+    data class Available(val username: String, val verifiedRemote: Boolean = true) : UsernameCheckState()
+    data class Taken(val username: String, val reason: String) : UsernameCheckState()
+    data class Invalid(val reason: String) : UsernameCheckState()
+}
+
+data class LiveSearchUiState(
+    val query: String = "",
+    val isSearching: Boolean = false,
+    val error: String? = null,
+    val results: RemoteSearchResponse = RemoteSearchResponse()
+)
 
 private const val TAG = "TalqentVM"
 private const val STOP_TIMEOUT = 5000L
@@ -96,6 +202,34 @@ class TalqentViewModel(
 
     private val _twoFactorError = MutableStateFlow<String?>(null)
     val twoFactorError: StateFlow<String?> = _twoFactorError.asStateFlow()
+
+    private val _isRefreshingChats = MutableStateFlow(false)
+    val isRefreshingChats: StateFlow<Boolean> = _isRefreshingChats.asStateFlow()
+
+    private val _isRefreshingCalls = MutableStateFlow(false)
+    val isRefreshingCalls: StateFlow<Boolean> = _isRefreshingCalls.asStateFlow()
+
+    private val _isRefreshingMeetings = MutableStateFlow(false)
+    val isRefreshingMeetings: StateFlow<Boolean> = _isRefreshingMeetings.asStateFlow()
+
+    private val _usernameCheckState = MutableStateFlow<UsernameCheckState>(UsernameCheckState.Idle)
+    val usernameCheckState: StateFlow<UsernameCheckState> = _usernameCheckState.asStateFlow()
+
+    private val _liveSearchState = MutableStateFlow(LiveSearchUiState())
+    val liveSearchState: StateFlow<LiveSearchUiState> = _liveSearchState.asStateFlow()
+
+    private val _discoveredChannels = MutableStateFlow<UiState<List<RemoteSearchChat>>>(UiState.Success(emptyList()))
+    val discoveredChannels: StateFlow<UiState<List<RemoteSearchChat>>> = _discoveredChannels.asStateFlow()
+
+    private val _typingChats = MutableStateFlow<Map<String, String>>(emptyMap())
+    val typingChats: StateFlow<Map<String, String>> = _typingChats.asStateFlow()
+
+    private val _activeCallSession = MutableStateFlow(ActiveCallSession())
+    val activeCallSession: StateFlow<ActiveCallSession> = _activeCallSession.asStateFlow()
+
+    private var usernameCheckJob: Job? = null
+    private var liveSearchJob: Job? = null
+    private val typingClearJobs = mutableMapOf<String, Job>()
 
     private val _activeHashId = MutableStateFlow<String?>(null)
     val activeHashId: StateFlow<String?> = _activeHashId.asStateFlow()
@@ -300,6 +434,10 @@ class TalqentViewModel(
         if (hash.isBlank()) return
         wsManager.connectUser(hash)
         syncRemoteChats(hash)
+        syncRemoteCallHistory(hash)
+        syncRemoteMeetings(hash)
+        syncRemoteStatuses(hash)
+        syncRemoteScheduled(hash)
         syncDeviceAndSecurityState(hash)
         fetchFeatureFlags(hash)
         fetchTwoFactorStatus(hash)
@@ -528,19 +666,46 @@ class TalqentViewModel(
         }.getOrDefault("")
     }
 
-    fun syncRemoteChats(hashOverride: String? = null) {
+    fun syncRemoteChats(hashOverride: String? = null, manual: Boolean = false) {
         val hash = hashOverride ?: _activeHashId.value ?: return
+        _isRefreshingChats.value = true
         viewModelScope.launch {
-            when (val loginRes = apiClient.login(hash)) {
-                is ApiResult.Ok -> _remoteAgentCode.value = loginRes.value.code
-                is ApiResult.Err -> Log.d(TAG, "Remote login skipped/failed: ${loginRes.message}")
-            }
-            when (val res = apiClient.listChats(hash)) {
-                is ApiResult.Ok -> {
-                    if (res.value.isNotEmpty()) {
+            try {
+                when (val loginRes = apiClient.login(hash)) {
+                    is ApiResult.Ok -> {
+                        _remoteAgentCode.value = loginRes.value.code
+                        if (loginRes.value.username.isNotBlank()) {
+                            val remoteHandle = "@${loginRes.value.username.removePrefix("@")}"
+                            if (_snapshot.value?.profile?.handle.isNullOrBlank()) {
+                                mutate { snap -> snap.copy(profile = snap.profile.copy(handle = remoteHandle)) }
+                            }
+                        }
+                    }
+                    is ApiResult.Err -> Log.d(TAG, "Remote login skipped/failed: ${loginRes.message}")
+                }
+                when (val res = apiClient.listChats(hash)) {
+                    is ApiResult.Ok -> {
                         mutate { snap ->
                             val existingById = snap.conversations.associateBy { it.id }
-                            val merged = snap.conversations.toMutableList()
+                            val merged = snap.conversations.map { local ->
+                                val remote = res.value.firstOrNull { it.id == local.id }
+                                if (remote == null) {
+                                    local
+                                } else {
+                                    local.copy(
+                                        title = remote.title.ifBlank { local.title },
+                                        kind = remote.kind.ifBlank { local.kind },
+                                        lastMessage = remote.lastMessage.ifBlank { local.lastMessage },
+                                        lastTimeLabel = remote.lastTime.ifBlank { local.lastTimeLabel },
+                                        unreadCount = remote.unreadCount,
+                                        pinned = remote.pinned,
+                                        muted = remote.muted,
+                                        archived = remote.archived,
+                                        memberCount = remote.memberCount.toLong().coerceAtLeast(local.memberCount),
+                                        subtitle = remote.description.ifBlank { local.subtitle }
+                                    )
+                                }
+                            }.toMutableList()
                             res.value.forEach { rc ->
                                 if (!existingById.containsKey(rc.id)) {
                                     merged.add(
@@ -548,12 +713,14 @@ class TalqentViewModel(
                                             id = rc.id,
                                             title = rc.title,
                                             kind = rc.kind,
+                                            subtitle = rc.description,
                                             lastMessage = rc.lastMessage.ifBlank { "No messages yet" },
                                             lastTimeLabel = rc.lastTime,
                                             unreadCount = rc.unreadCount,
                                             pinned = rc.pinned,
                                             muted = rc.muted,
                                             archived = rc.archived,
+                                            memberCount = rc.memberCount.toLong(),
                                             avatarInitials = rc.title.take(2).uppercase(Locale.US),
                                             updatedAtMs = System.currentTimeMillis()
                                         )
@@ -563,8 +730,278 @@ class TalqentViewModel(
                             snap.copy(conversations = merged)
                         }
                     }
+                    is ApiResult.Err -> {
+                        Log.d(TAG, "Remote chats sync skipped: ${res.message}")
+                        if (manual) _toastMessage.value = "Could not refresh chats (${res.message})"
+                    }
                 }
-                is ApiResult.Err -> Log.d(TAG, "Remote chats sync skipped: ${res.message}")
+            } finally {
+                _isRefreshingChats.value = false
+            }
+        }
+    }
+
+    fun syncRemoteCallHistory(hashOverride: String? = null, manual: Boolean = false) {
+        val hash = hashOverride ?: _activeHashId.value ?: return
+        _isRefreshingCalls.value = true
+        viewModelScope.launch {
+            try {
+                when (val res = apiClient.getCallHistory(hash)) {
+                    is ApiResult.Ok -> {
+                        val arr = res.value.optJSONArray("calls")
+                            ?: res.value.optJSONArray("history")
+                            ?: res.value.optJSONArray("items")
+                        if (arr != null) {
+                            val remoteCalls = buildList {
+                                for (i in 0 until arr.length()) {
+                                    val obj = arr.optJSONObject(i) ?: continue
+                                    val id = obj.optString("id").ifBlank { "rcall_$i" }
+                                    val peer = obj.optString("peerName")
+                                        .ifBlank { obj.optString("peer") }
+                                        .ifBlank { obj.optString("title") }
+                                        .ifBlank { "Contact" }
+                                    val dir = obj.optString("direction", "outgoing").lowercase(Locale.US)
+                                    val media = obj.optString("mediaType", obj.optString("type", "voice")).lowercase(Locale.US)
+                                    add(
+                                        CallLog(
+                                            id = id,
+                                            peerName = peer,
+                                            avatarInitials = peer.take(2).uppercase(Locale.US),
+                                            avatarTone = if (dir == "missed") "terracotta" else "teal",
+                                            direction = dir,
+                                            mediaType = if (media == "video") "video" else "voice",
+                                            timeLabel = obj.optString("time", obj.optString("createdAt", "Synced")),
+                                            durationLabel = obj.optString("duration", "0:00")
+                                        )
+                                    )
+                                }
+                            }
+                            mutate { snap ->
+                                val existingIds = snap.calls.map { it.id }.toSet()
+                                val additions = remoteCalls.filterNot { it.id in existingIds }
+                                if (additions.isEmpty() && snap.calls.isNotEmpty()) snap
+                                else snap.copy(calls = (remoteCalls + snap.calls.filterNot { c -> remoteCalls.any { it.id == c.id } }))
+                            }
+                        }
+                    }
+                    is ApiResult.Err -> {
+                        Log.d(TAG, "Remote calls sync skipped: ${res.message}")
+                        if (manual) _toastMessage.value = "Could not refresh calls (${res.message})"
+                    }
+                }
+            } finally {
+                _isRefreshingCalls.value = false
+            }
+        }
+    }
+
+    fun syncRemoteMeetings(hashOverride: String? = null, manual: Boolean = false) {
+        val hash = hashOverride ?: _activeHashId.value ?: return
+        _isRefreshingMeetings.value = true
+        viewModelScope.launch {
+            try {
+                when (val mtgRes = apiClient.getMeetings(hash)) {
+                    is ApiResult.Ok -> {
+                        val remoteMeetings = mtgRes.value.map { rm ->
+                            Meeting(
+                                id = rm.id,
+                                title = rm.title,
+                                hostName = rm.hostName.ifBlank { _snapshot.value?.profile?.displayName ?: "Host" },
+                                scheduleLabel = rm.meetAt.ifBlank { "Scheduled" },
+                                code = rm.code,
+                                participantsCount = 1L,
+                                status = rm.status,
+                                notes = ""
+                            )
+                        }
+                        mutate { snap ->
+                            val merged = (remoteMeetings + snap.meetings.filterNot { lm ->
+                                remoteMeetings.any { it.id == lm.id }
+                            })
+                            snap.copy(meetings = merged)
+                        }
+                    }
+                    is ApiResult.Err -> {
+                        Log.d(TAG, "Remote meetings sync skipped: ${mtgRes.message}")
+                        if (manual) _toastMessage.value = "Could not refresh rooms (${mtgRes.message})"
+                    }
+                }
+            } finally {
+                _isRefreshingMeetings.value = false
+            }
+        }
+    }
+
+    fun syncRemoteStatuses(hashOverride: String? = null) {
+        val hash = hashOverride ?: _activeHashId.value ?: return
+        viewModelScope.launch {
+            when (val res = apiClient.getStatuses(hash)) {
+                is ApiResult.Ok -> {
+                    val arr = res.value.optJSONArray("statuses") ?: res.value.optJSONArray("items") ?: return@launch
+                    val remote = buildList {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val id = obj.optString("id").ifBlank { "rst_$i" }
+                            val author = obj.optString("authorName").ifBlank { obj.optString("name") }.ifBlank { "Member" }
+                            val caption = obj.optString("text", obj.optString("caption", ""))
+                            if (caption.isBlank()) continue
+                            add(
+                                StatusPost(
+                                    id = id,
+                                    authorName = author,
+                                    avatarInitials = author.take(2).uppercase(Locale.US),
+                                    caption = caption,
+                                    timeLabel = obj.optString("time", obj.optString("createdAt", "Live")),
+                                    accentTone = obj.optString("tone", "teal"),
+                                    viewed = obj.optBoolean("viewed", false)
+                                )
+                            )
+                        }
+                    }
+                    if (remote.isNotEmpty()) {
+                        mutate { snap ->
+                            val existingIds = snap.statuses.map { it.id }.toSet()
+                            snap.copy(statuses = remote + snap.statuses.filterNot { it.id in existingIds })
+                        }
+                    }
+                }
+                is ApiResult.Err -> Log.d(TAG, "Remote statuses sync skipped: ${res.message}")
+            }
+        }
+    }
+
+    fun syncRemoteScheduled(hashOverride: String? = null) {
+        val hash = hashOverride ?: _activeHashId.value ?: return
+        viewModelScope.launch {
+            when (val res = apiClient.getScheduled(hash)) {
+                is ApiResult.Ok -> {
+                    val arr = res.value.optJSONArray("scheduled") ?: res.value.optJSONArray("items") ?: return@launch
+                    val remote = buildList {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val id = obj.optString("id").ifBlank { "rsch_$i" }
+                            val text = obj.optString("text")
+                            if (text.isBlank()) continue
+                            add(
+                                ScheduledMessage(
+                                    id = id,
+                                    conversationId = obj.optString("chatId"),
+                                    recipientName = obj.optString("recipientName", "Chat"),
+                                    text = text,
+                                    scheduledLabel = obj.optString("sendAt", "Pending"),
+                                    status = obj.optString("status", "pending")
+                                )
+                            )
+                        }
+                    }
+                    if (remote.isNotEmpty()) {
+                        mutate { snap ->
+                            val existingIds = snap.scheduled.map { it.id }.toSet()
+                            snap.copy(scheduled = remote + snap.scheduled.filterNot { it.id in existingIds })
+                        }
+                    }
+                }
+                is ApiResult.Err -> Log.d(TAG, "Remote scheduled sync skipped: ${res.message}")
+            }
+        }
+    }
+
+    fun loadDiscoveredChannels() {
+        val hash = _activeHashId.value ?: return
+        _discoveredChannels.value = UiState.Loading
+        viewModelScope.launch {
+            when (val res = apiClient.discoverChannels(hash)) {
+                is ApiResult.Ok -> {
+                    val arr = res.value.optJSONArray("channels")
+                        ?: res.value.optJSONArray("chats")
+                        ?: res.value.optJSONArray("items")
+                    val list = buildList {
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.optJSONObject(i) ?: continue
+                                val id = obj.optString("id").ifBlank { obj.optString("chatId") }
+                                val code = obj.optString("code").ifBlank { obj.optString("chatCode") }
+                                val title = obj.optString("title").ifBlank { obj.optString("name") }.ifBlank { "Channel" }
+                                if (id.isNotBlank() || code.isNotBlank()) {
+                                    add(
+                                        RemoteSearchChat(
+                                            id = id,
+                                            code = code,
+                                            title = title,
+                                            kind = "channel",
+                                            memberCount = obj.optInt("memberCount", obj.optInt("members", 0)),
+                                            about = obj.optString("about", obj.optString("description", ""))
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    _discoveredChannels.value = UiState.Success(list)
+                }
+                is ApiResult.Err -> _discoveredChannels.value = UiState.Error(res.message)
+            }
+        }
+    }
+
+    fun syncJoinRequests(chatId: String? = null) {
+        val hash = _activeHashId.value ?: return
+        viewModelScope.launch {
+            when (val res = apiClient.getJoinRequests(hash, chatId)) {
+                is ApiResult.Ok -> {
+                    val arr = res.value.optJSONArray("requests") ?: res.value.optJSONArray("items") ?: return@launch
+                    val list = buildList {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            val id = obj.optString("id").ifBlank { obj.optString("agentCode", "req_$i") }
+                            val name = obj.optString("name").ifBlank { obj.optString("agentName", id) }
+                            add(
+                                JoinRequest(
+                                    id = id,
+                                    channelName = obj.optString("chatTitle", "Group"),
+                                    applicantName = name,
+                                    handle = obj.optString("username", "").let { if (it.isNotBlank()) "@${it.removePrefix("@")}" else "" },
+                                    note = obj.optString("note", obj.optString("agentCode", "")),
+                                    status = obj.optString("status", "pending")
+                                )
+                            )
+                        }
+                    }
+                    if (list.isNotEmpty()) {
+                        mutate { snap -> snap.copy(joinRequests = list) }
+                    }
+                }
+                is ApiResult.Err -> Log.d(TAG, "Join requests sync skipped: ${res.message}")
+            }
+        }
+    }
+
+    fun syncAdminLogs(chatId: String) {
+        val hash = _activeHashId.value ?: return
+        if (chatId.isBlank()) return
+        viewModelScope.launch {
+            when (val res = apiClient.getAdminLogs(hash, chatId)) {
+                is ApiResult.Ok -> {
+                    val arr = res.value.optJSONArray("logs") ?: res.value.optJSONArray("items") ?: return@launch
+                    val entries = buildList {
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.optJSONObject(i) ?: continue
+                            add(
+                                AdminLogEntry(
+                                    id = obj.optString("id").ifBlank { "alog_$i" },
+                                    actor = obj.optString("actor", "Admin"),
+                                    action = obj.optString("action", "Updated"),
+                                    target = obj.optString("target", ""),
+                                    timeLabel = obj.optString("time", obj.optString("createdAt", ""))
+                                )
+                            )
+                        }
+                    }
+                    if (entries.isNotEmpty()) {
+                        mutate { snap -> snap.copy(adminLogs = entries) }
+                    }
+                }
+                is ApiResult.Err -> Log.d(TAG, "Admin logs sync skipped: ${res.message}")
             }
         }
     }
@@ -705,7 +1142,8 @@ class TalqentViewModel(
                     _activeHashId.value = acc.hashId
                     _snapshot.value = store.loadAccountSnapshot(acc.hashId)
                     if (res.agent.username.isNotBlank()) {
-                        updateProfile(mapOf("handle" to "@${res.agent.username.removePrefix("@")}"), successMsg = "")
+                        val remoteHandle = "@${res.agent.username.removePrefix("@")}"
+                        mutate { snap -> snap.copy(profile = snap.profile.copy(handle = remoteHandle)) }
                     }
                     _appUnlockedThisSession.value = false
                     _activeFilter.value = "all"
@@ -737,28 +1175,192 @@ class TalqentViewModel(
 
     fun registerWithBackend(
         displayName: String,
+        username: String = "",
         fallbackHash: String,
-        onComplete: (Boolean) -> Unit
+        onComplete: (Boolean, String?) -> Unit
     ) {
         val cleanName = displayName.trim().ifBlank { "Talqent User" }
+        val cleanHandle = TalqentValidation.normalizeUsername(username)
         viewModelScope.launch {
             when (val res = apiClient.register(cleanName)) {
                 is ApiResult.Ok -> {
                     val liveHash = res.value.hash.ifBlank { fallbackHash }
                     _remoteAgentCode.value = res.value.agent.code
-                    val acc = createHashAccount(res.value.agent.name.ifBlank { cleanName }, liveHash)
-                    if (res.value.agent.code.isNotBlank()) {
-                        mutate { snap ->
-                            snap.copy(profile = snap.profile.copy(phone = "Code: ${res.value.agent.code}"))
+                    createHashAccount(res.value.agent.name.ifBlank { cleanName }, liveHash)
+                    var usernameNotice: String? = null
+                    if (cleanHandle.isNotBlank()) {
+                        when (val uRes = apiClient.setUsername(liveHash, cleanHandle)) {
+                            is ApiResult.Ok -> {
+                                mutate { snap -> snap.copy(profile = snap.profile.copy(handle = "@$cleanHandle")) }
+                            }
+                            is ApiResult.Err -> {
+                                usernameNotice = "Account created, but @$cleanHandle couldn't be set (${uRes.message})."
+                            }
                         }
-                        _toastMessage.value = "Account live · Code ${res.value.agent.code}"
                     }
-                    onComplete(true)
+                    _toastMessage.value = usernameNotice ?: if (cleanHandle.isNotBlank()) {
+                        "Account live · @$cleanHandle"
+                    } else {
+                        "Account live"
+                    }
+                    onComplete(true, null)
                 }
                 is ApiResult.Err -> {
                     Log.w(TAG, "Live register unavailable, using local hash: ${res.message}")
                     createHashAccount(cleanName, fallbackHash)
-                    onComplete(true)
+                    if (cleanHandle.isNotBlank()) {
+                        mutate { snap -> snap.copy(profile = snap.profile.copy(handle = "@$cleanHandle")) }
+                    }
+                    onComplete(true, null)
+                }
+            }
+        }
+    }
+
+    /** Checks username format locally and queries backend directory for conflicts. */
+    fun checkUsernameAvailability(rawHandle: String, currentHandle: String) {
+        usernameCheckJob?.cancel()
+        val clean = TalqentValidation.normalizeUsername(rawHandle)
+        val currentClean = TalqentValidation.normalizeUsername(currentHandle)
+        if (clean.isEmpty() || clean == currentClean) {
+            _usernameCheckState.value = UsernameCheckState.Idle
+            return
+        }
+        val formatError = TalqentValidation.validateUsernameFormat(clean, allowEmpty = true)
+        if (formatError != null) {
+            _usernameCheckState.value = UsernameCheckState.Invalid(formatError)
+            return
+        }
+        val hash = _activeHashId.value.orEmpty()
+        _usernameCheckState.value = UsernameCheckState.Checking(clean)
+        usernameCheckJob = viewModelScope.launch {
+            delay(340L)
+            when (val res = apiClient.searchRemote(hash, "@$clean")) {
+                is ApiResult.Ok -> {
+                    val exactTaken = res.value.agents.any {
+                        TalqentValidation.normalizeUsername(it.username) == clean
+                    }
+                    _usernameCheckState.value = if (exactTaken) {
+                        UsernameCheckState.Taken(clean, "@$clean is already taken.")
+                    } else {
+                        UsernameCheckState.Available(clean, verifiedRemote = true)
+                    }
+                }
+                is ApiResult.Err -> {
+                    // Fallback gracefully to format-valid when directory search returns 401/offline
+                    _usernameCheckState.value = UsernameCheckState.Available(clean, verifiedRemote = false)
+                }
+            }
+        }
+    }
+
+    fun resetUsernameCheckState() {
+        usernameCheckJob?.cancel()
+        _usernameCheckState.value = UsernameCheckState.Idle
+    }
+
+    /** Validates and persists profile + @username on the live backend before returning success. */
+    fun saveProfileWithUsernameAsync(
+        displayName: String,
+        rawHandle: String,
+        bio: String,
+        statusText: String,
+        phone: String,
+        onResult: (ok: Boolean, error: String?) -> Unit
+    ) {
+        val nameErr = TalqentValidation.validateDisplayName(displayName)
+        if (nameErr != null) {
+            onResult(false, nameErr)
+            return
+        }
+        val cleanHandle = TalqentValidation.normalizeUsername(rawHandle)
+        val handleErr = TalqentValidation.validateUsernameFormat(cleanHandle, allowEmpty = true)
+        if (handleErr != null) {
+            _usernameCheckState.value = UsernameCheckState.Invalid(handleErr)
+            onResult(false, handleErr)
+            return
+        }
+        val currentHandle = TalqentValidation.normalizeUsername(_snapshot.value?.profile?.handle.orEmpty())
+        val activeHash = _activeHashId.value
+        val handleChanged = cleanHandle != currentHandle
+
+        viewModelScope.launch {
+            if (handleChanged && !activeHash.isNullOrBlank()) {
+                when (val res = apiClient.setUsername(activeHash, cleanHandle)) {
+                    is ApiResult.Ok -> {
+                        _usernameCheckState.value = if (cleanHandle.isNotEmpty()) {
+                            UsernameCheckState.Available(cleanHandle)
+                        } else {
+                            UsernameCheckState.Idle
+                        }
+                    }
+                    is ApiResult.Err -> {
+                        _usernameCheckState.value = UsernameCheckState.Taken(cleanHandle, res.message)
+                        onResult(false, res.message)
+                        return@launch
+                    }
+                }
+            }
+
+            val cleanName = displayName.trim().take(80)
+            val initials = cleanName.split(" ")
+                .mapNotNull { it.firstOrNull()?.uppercaseChar() }
+                .take(2)
+                .joinToString("")
+                .ifBlank { "TQ" }
+            val formattedHandle = if (cleanHandle.isBlank()) "" else "@$cleanHandle"
+
+            mutate(toast = if (handleChanged && cleanHandle.isNotBlank()) "Saved · $formattedHandle" else "Profile updated") { snap ->
+                snap.copy(
+                    profile = snap.profile.copy(
+                        displayName = cleanName,
+                        avatarInitials = initials,
+                        handle = formattedHandle,
+                        bio = bio.trim().take(300),
+                        statusText = statusText.trim().take(120),
+                        phone = phone.trim().take(40)
+                    )
+                )
+            }
+            onResult(true, null)
+        }
+    }
+
+    /** Executes fast real-time backend search (`GET /api/search?q=`). */
+    fun performLiveSearch(query: String) {
+        liveSearchJob?.cancel()
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            _liveSearchState.value = LiveSearchUiState()
+            return
+        }
+        val hash = _activeHashId.value
+        if (hash.isNullOrBlank()) {
+            _liveSearchState.value = LiveSearchUiState(query = clean)
+            return
+        }
+        _liveSearchState.value = _liveSearchState.value.copy(
+            query = clean,
+            isSearching = true,
+            error = null
+        )
+        liveSearchJob = viewModelScope.launch {
+            delay(85L)
+            when (val res = apiClient.searchRemote(hash, clean)) {
+                is ApiResult.Ok -> {
+                    _liveSearchState.value = LiveSearchUiState(
+                        query = clean,
+                        isSearching = false,
+                        error = null,
+                        results = res.value
+                    )
+                }
+                is ApiResult.Err -> {
+                    _liveSearchState.value = _liveSearchState.value.copy(
+                        query = clean,
+                        isSearching = false,
+                        error = res.message
+                    )
                 }
             }
         }
@@ -769,31 +1371,92 @@ class TalqentViewModel(
     }
 
     fun connectDirectByCode(agentCode: String) {
-        val hash = _activeHashId.value ?: return
-        val clean = agentCode.trim()
-        if (clean.isEmpty()) return
+        connectDirectByCodeAsync(agentCode) { _, _, _ -> }
+    }
+
+    fun connectDirectByCodeAsync(
+        agentCode: String,
+        onResult: (ok: Boolean, chatId: String?, error: String?) -> Unit
+    ) {
+        val hash = _activeHashId.value ?: run {
+            onResult(false, null, "Sign in required.")
+            return
+        }
+        val cleanUsername = TalqentValidation.normalizeUsername(agentCode)
+        val err = TalqentValidation.validateUsernameFormat(cleanUsername, allowEmpty = false)
+        if (err != null) {
+            onResult(false, null, err)
+            return
+        }
+        val targetHandle = "@$cleanUsername"
         viewModelScope.launch {
-            when (val res = apiClient.connectDirect(hash, clean)) {
+            when (val res = apiClient.connectDirect(hash, targetHandle)) {
                 is ApiResult.Ok -> {
-                    _toastMessage.value = "Connected to $clean"
+                    val chatId = res.value.optJSONObject("chat")?.optString("id")
+                        ?: res.value.optString("chatId").ifBlank { res.value.optString("id") }
+                    _toastMessage.value = "Connected to $targetHandle"
                     syncRemoteChats(hash)
+                    onResult(true, chatId.takeIf { it.isNotBlank() }, null)
                 }
-                is ApiResult.Err -> _toastMessage.value = res.message
+                is ApiResult.Err -> {
+                    _toastMessage.value = res.message
+                    onResult(false, null, res.message)
+                }
             }
         }
     }
 
-    fun joinGroupByCode(chatCode: String) {
-        val hash = _activeHashId.value ?: return
-        val clean = chatCode.trim()
-        if (clean.isEmpty()) return
+    fun joinGroupByCode(chatUrlOrCode: String) {
+        joinGroupByCodeAsync(chatUrlOrCode) { _, _, _ -> }
+    }
+
+    /** Joins a group/channel strictly via an invite URL/link (e.g. https://chat.coinivo.bond/join/...). */
+    fun joinGroupByCodeAsync(
+        inviteUrl: String,
+        onResult: (ok: Boolean, chatId: String?, error: String?) -> Unit
+    ) {
+        val token = TalqentValidation.extractInviteCodeFromUrl(inviteUrl)
+        if (token == null) {
+            onResult(false, null, "Paste a valid invite link (https://chat.coinivo.bond/join/...).")
+            return
+        }
+        joinChatByInternalToken(token, onResult)
+    }
+
+    /** Internal helper used when tapping a channel/group directly from live search or Discover Directory. */
+    fun joinDiscoveredChannelAsync(
+        tokenOrId: String,
+        onResult: (ok: Boolean, chatId: String?, error: String?) -> Unit
+    ) {
+        val clean = tokenOrId.trim()
+        if (clean.length < 3) {
+            onResult(false, null, "Channel link unavailable.")
+            return
+        }
+        joinChatByInternalToken(clean, onResult)
+    }
+
+    private fun joinChatByInternalToken(
+        token: String,
+        onResult: (ok: Boolean, chatId: String?, error: String?) -> Unit
+    ) {
+        val hash = _activeHashId.value ?: run {
+            onResult(false, null, "Sign in required.")
+            return
+        }
         viewModelScope.launch {
-            when (val res = apiClient.joinChat(hash, clean)) {
+            when (val res = apiClient.joinChat(hash, token)) {
                 is ApiResult.Ok -> {
-                    _toastMessage.value = "Joined group $clean"
+                    val chatId = res.value.optJSONObject("chat")?.optString("id")
+                        ?: res.value.optString("chatId").ifBlank { res.value.optString("id") }
+                    _toastMessage.value = "Joined successfully"
                     syncRemoteChats(hash)
+                    onResult(true, chatId.takeIf { it.isNotBlank() }, null)
                 }
-                is ApiResult.Err -> _toastMessage.value = res.message
+                is ApiResult.Err -> {
+                    _toastMessage.value = res.message
+                    onResult(false, null, res.message)
+                }
             }
         }
     }
@@ -805,7 +1468,15 @@ class TalqentViewModel(
                     if (event.scope == "wsme") _wsConnected.value = event.connected
                 }
                 is TalqentSocketEvent.Typing -> {
-                    Log.d(TAG, "${event.senderName} typing in ${event.chatId}")
+                    if (event.chatId.isNotBlank()) {
+                        val label = event.senderName.trim().ifBlank { "Someone" }
+                        _typingChats.value = _typingChats.value + (event.chatId to label)
+                        typingClearJobs[event.chatId]?.cancel()
+                        typingClearJobs[event.chatId] = viewModelScope.launch {
+                            delay(3500L)
+                            _typingChats.value = _typingChats.value - event.chatId
+                        }
+                    }
                 }
                 is TalqentSocketEvent.Read -> {
                     mutate { snap ->
@@ -819,9 +1490,63 @@ class TalqentViewModel(
                 is TalqentSocketEvent.Notification -> {
                     triggerInAppBanner(event.chatId, event.title, event.text)
                 }
+                is TalqentSocketEvent.CallIncoming -> {
+                    _activeCallSession.value = ActiveCallSession(
+                        callId = event.callId,
+                        peerName = event.fromName,
+                        mediaType = event.mediaType,
+                        status = "incoming",
+                        detail = "Incoming ${event.mediaType} call"
+                    )
+                    triggerInAppBanner(
+                        event.chatId.ifBlank { "calls" },
+                        "Incoming ${event.mediaType} call",
+                        "From ${event.fromName}"
+                    )
+                }
+                is TalqentSocketEvent.CallSignal -> {
+                    val current = _activeCallSession.value
+                    if (current.callId == event.callId || current.callId.isBlank()) {
+                        val nextStatus = when (event.signalType) {
+                            "answer", "accepted" -> "signaled"
+                            "ringing" -> "ringing"
+                            "reject", "declined", "busy" -> "error"
+                            else -> current.status
+                        }
+                        val nextDetail = when (event.signalType) {
+                            "answer", "accepted" -> "Peer accepted (WebRTC media relay needed for live audio/video)"
+                            "ringing" -> "Ringing…"
+                            "reject", "declined" -> "Call declined"
+                            "busy" -> "User is busy"
+                            else -> "Signal received: ${event.signalType}"
+                        }
+                        _activeCallSession.value = current.copy(
+                            callId = event.callId,
+                            status = nextStatus,
+                            detail = nextDetail,
+                            error = if (nextStatus == "error") nextDetail else null
+                        )
+                    }
+                }
+                is TalqentSocketEvent.CallEnded -> {
+                    val current = _activeCallSession.value
+                    if (current.callId == event.callId) {
+                        _activeCallSession.value = current.copy(
+                            status = "ended",
+                            detail = "Call ended (${event.reason})"
+                        )
+                    }
+                }
+                is TalqentSocketEvent.MeetingUpdated -> {
+                    syncRemoteMeetings()
+                }
                 is TalqentSocketEvent.Message -> {
                     val myCode = _remoteAgentCode.value.orEmpty()
                     val outgoing = myCode.isNotBlank() && event.senderCode.equals(myCode, ignoreCase = true)
+                    if (!outgoing && event.chatId.isNotBlank()) {
+                        typingClearJobs[event.chatId]?.cancel()
+                        _typingChats.value = _typingChats.value - event.chatId
+                    }
                     val time = LocalTalqentStore.nowLabel()
                     val msgId = event.cid.ifBlank { "ws_${event.chatId}_${event.seq}" }
                     mutate { snap ->
@@ -962,6 +1687,10 @@ class TalqentViewModel(
             viewModelScope.launch { apiClient.logoutDevice(prevHash, currentDeviceId) }
         }
         wsManager.disconnectAll()
+        typingClearJobs.values.forEach { it.cancel() }
+        typingClearJobs.clear()
+        _typingChats.value = emptyMap()
+        _liveSearchState.value = LiveSearchUiState()
         _wsConnected.value = false
         _remoteAgentCode.value = null
         store.setActiveHashId(null)
@@ -1836,27 +2565,138 @@ class TalqentViewModel(
         }
     }
 
-    fun createMeeting(title: String, scheduleLabel: String, notes: String) {
-        val cleanTitle = title.trim()
-        if (cleanTitle.isEmpty()) return
-        val meetAt = scheduleLabel.ifBlank { "Today · 6:00 PM" }
-        mutate(toast = "Meeting scheduled") { snap ->
-            val code = "tq-" + (100..999).random() + "-" + (100..999).random()
-            val item = Meeting(
-                id = LocalTalqentStore.newId("mtg"),
-                title = cleanTitle,
-                hostName = snap.profile.displayName,
-                scheduleLabel = meetAt,
-                code = code,
-                participantsCount = 1L,
-                status = "upcoming",
-                notes = notes
-            )
-            snap.copy(meetings = listOf(item) + snap.meetings)
-        }
+    fun startOutgoingCall(peerName: String, mediaType: String) {
+        val cleanPeer = peerName.trim().ifBlank { "Contact" }
+        val normalizedMedia = if (mediaType.equals("video", ignoreCase = true)) "video" else "voice"
+        logCall(cleanPeer, normalizedMedia, "outgoing", "Calling…")
+        _activeCallSession.value = ActiveCallSession(
+            callId = "",
+            peerName = cleanPeer,
+            mediaType = normalizedMedia,
+            status = "starting",
+            detail = "Contacting call server…"
+        )
         val hash = _activeHashId.value
-        if (!hash.isNullOrBlank()) {
-            viewModelScope.launch { apiClient.createMeeting(hash, cleanTitle, meetAt) }
+        if (hash.isNullOrBlank()) {
+            _activeCallSession.value = _activeCallSession.value.copy(
+                status = "error",
+                detail = "Sign in required to place calls.",
+                error = "Sign in required"
+            )
+            return
+        }
+        val matchingChatId = _snapshot.value?.conversations?.firstOrNull {
+            it.title.equals(cleanPeer, ignoreCase = true) || it.id == cleanPeer
+        }?.id ?: cleanPeer
+        viewModelScope.launch {
+            val apiMedia = if (normalizedMedia == "video") "video" else "audio"
+            when (val res = apiClient.startCallRemote(hash, matchingChatId, apiMedia)) {
+                is ApiResult.Ok -> {
+                    val callId = res.value.optString("callId")
+                        .ifBlank { res.value.optString("id") }
+                        .ifBlank { res.value.optJSONObject("call")?.optString("id").orEmpty() }
+                    _activeCallSession.value = ActiveCallSession(
+                        callId = callId,
+                        peerName = cleanPeer,
+                        mediaType = normalizedMedia,
+                        status = "ringing",
+                        detail = "Call signaled · Waiting for peer (WebRTC/TURN media relay needed for live stream)"
+                    )
+                    if (callId.isNotBlank()) {
+                        wsManager.sendCallSignal(callId, "invite")
+                    }
+                }
+                is ApiResult.Err -> {
+                    Log.w(TAG, "POST /api/calls/start failed: ${res.message}")
+                    _activeCallSession.value = ActiveCallSession(
+                        callId = "",
+                        peerName = cleanPeer,
+                        mediaType = normalizedMedia,
+                        status = "error",
+                        detail = "Server couldn't start call: ${res.message}",
+                        error = res.message
+                    )
+                }
+            }
+        }
+    }
+
+    fun sendCallSignal(signalType: String) {
+        val current = _activeCallSession.value
+        val hash = _activeHashId.value
+        if (current.callId.isBlank() || hash.isNullOrBlank()) return
+        val payload = org.json.JSONObject().put("type", signalType)
+        wsManager.sendCallSignal(current.callId, signalType, payload)
+        viewModelScope.launch {
+            apiClient.sendCallSignalRemote(hash, current.callId, payload)
+        }
+    }
+
+    fun endActiveCall(duration: String) {
+        val current = _activeCallSession.value
+        val hash = _activeHashId.value
+        if (current.callId.isNotBlank()) {
+            val hangup = org.json.JSONObject().put("type", "hangup").put("duration", duration)
+            wsManager.sendCallSignal(current.callId, "hangup", hangup)
+            if (!hash.isNullOrBlank()) {
+                viewModelScope.launch { apiClient.sendCallSignalRemote(hash, current.callId, hangup) }
+            }
+        }
+        _activeCallSession.value = ActiveCallSession()
+        _toastMessage.value = "Call ended · $duration"
+    }
+
+    fun createMeeting(title: String, scheduleLabel: String, notes: String) {
+        createMeetingAsync(title, scheduleLabel, notes) { _, _, _ -> }
+    }
+
+    fun createMeetingAsync(
+        title: String,
+        scheduleLabel: String,
+        notes: String,
+        onDone: (ok: Boolean, meeting: Meeting?, error: String?) -> Unit
+    ) {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) {
+            onDone(false, null, "Enter a meeting title.")
+            return
+        }
+        val meetAt = scheduleLabel.ifBlank { "Today · 6:00 PM" }
+        val hash = _activeHashId.value
+        if (hash.isNullOrBlank()) {
+            onDone(false, null, "Sign in required to create a meeting.")
+            return
+        }
+        viewModelScope.launch {
+            when (val res = apiClient.createMeeting(hash, cleanTitle, meetAt)) {
+                is ApiResult.Ok -> {
+                    val obj = res.value.optJSONObject("meeting") ?: res.value
+                    val remoteId = obj.optString("id").ifBlank { LocalTalqentStore.newId("mtg") }
+                    val remoteCode = obj.optString("code")
+                        .ifBlank { "tq-" + (100..999).random() + "-" + (100..999).random() }
+                    val status = obj.optString("status", "upcoming")
+                    val item = Meeting(
+                        id = remoteId,
+                        title = obj.optString("title", cleanTitle).ifBlank { cleanTitle },
+                        hostName = _snapshot.value?.profile?.displayName ?: "You",
+                        scheduleLabel = obj.optString("meetAt", meetAt).ifBlank { meetAt },
+                        code = remoteCode,
+                        participantsCount = 1L,
+                        status = status,
+                        notes = notes
+                    )
+                    mutate(toast = "Meeting created") { snap ->
+                        snap.copy(meetings = listOf(item) + snap.meetings.filterNot { it.id == item.id })
+                    }
+                    syncRemoteMeetings(hash)
+                    onDone(true, item, null)
+                }
+                is ApiResult.Err -> {
+                    Log.w(TAG, "POST /api/meetings failed: ${res.message}")
+                    _toastMessage.value = "Could not create meeting: ${res.message}"
+                    onDone(false, null, res.message)
+                }
+            }
         }
     }
 

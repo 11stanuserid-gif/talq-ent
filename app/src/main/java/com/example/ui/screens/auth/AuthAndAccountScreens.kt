@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
@@ -62,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +99,8 @@ import com.example.ui.components.TalqentAvatar
 import com.example.ui.theme.LocalTalqentGlass
 import com.example.ui.theme.MonoLabelStyle
 import com.example.ui.theme.PillShape
+import com.example.ui.viewmodel.TalqentValidation
+import com.example.ui.viewmodel.UsernameCheckState
 import java.util.Locale
 
 @Composable
@@ -143,13 +147,14 @@ fun AuthIntroScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 28.dp, vertical = 16.dp),
+                .padding(vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // Optional Back Bar (only when opened from Settings -> Accounts)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
                     .height(48.dp),
                 horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically
@@ -168,23 +173,20 @@ fun AuthIntroScreen(
                 }
             }
 
-            Spacer(Modifier.weight(1.1f))
+            Spacer(Modifier.weight(1.05f))
 
-            // Character Only (transparent) + Brand Wordmark + Concise Messaging Tagline
+            // Character seated on Telegram paper plane with waves behind the plane + Brand Wordmark
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                TalqentAnimatedMascot(
-                    size = 192.dp,
-                    mood = MascotMood.IDLE,
-                    showGroundShadow = true,
-                    showSpeedStreaks = true,
-                    enableTapBounce = true,
-                    enableDragPhysics = true,
-                    contentDescription = "Talqent"
+                TalqentPaperPlaneHero(
+                    enableTakeoffLoop = true,
+                    initialDelayMs = 600L,
+                    repeatPauseMs = 2000L,
+                    showGroundShadow = true
                 )
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(12.dp))
                 Text(
                     text = "Talqent",
                     style = MaterialTheme.typography.displaySmall.copy(
@@ -193,7 +195,8 @@ fun AuthIntroScreen(
                         letterSpacing = (-0.9).sp
                     ),
                     color = ink,
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 28.dp)
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -203,16 +206,18 @@ fun AuthIntroScreen(
                         letterSpacing = 0.1.sp
                     ),
                     color = muted,
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 28.dp)
                 )
             }
 
-            Spacer(Modifier.height(48.dp))
+            Spacer(Modifier.height(44.dp))
 
             // Elevated Frameless Buttons — Zero white card behind them
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 28.dp)
                     .widthIn(max = 420.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -754,9 +759,12 @@ fun HashSignupScreen(
     initialHash: String,
     initialDisplayName: String = "",
     isSignedInRotate: Boolean = false,
+    usernameCheckState: UsernameCheckState = UsernameCheckState.Idle,
+    onCheckUsername: (String) -> Unit = {},
+    onResetUsernameCheck: () -> Unit = {},
     onGenerateHash: () -> String,
     onCreateOrSave: (displayName: String, hashId: String) -> Unit,
-    onRegisterLive: ((displayName: String, fallbackHash: String, onDone: () -> Unit) -> Unit)? = null,
+    onRegisterLive: ((displayName: String, username: String, fallbackHash: String, onDone: (Boolean, String?) -> Unit) -> Unit)? = null,
     onOpenLogin: (() -> Unit)? = null,
     onBack: () -> Unit
 ) {
@@ -767,11 +775,34 @@ fun HashSignupScreen(
     val stripFill = if (g.isDark) Color(0x14FFFFFF) else Color.White.copy(alpha = 0.16f)
     val clipboard = LocalClipboardManager.current
     var displayName by remember(initialDisplayName) { mutableStateOf(initialDisplayName) }
+    var nameTouched by remember { mutableStateOf(false) }
     var handle by remember { mutableStateOf("") }
     var generatedHash by remember(initialHash) { mutableStateOf(initialHash.ifBlank { onGenerateHash() }) }
     var copied by remember { mutableStateOf(false) }
     var savedAck by remember { mutableStateOf(true) }
     var creating by remember { mutableStateOf(false) }
+    var submitError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(handle, isSignedInRotate) {
+        if (!isSignedInRotate) {
+            onCheckUsername(handle)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { onResetUsernameCheck() }
+    }
+
+    val cleanHandle = remember(handle) { TalqentValidation.normalizeUsername(handle) }
+    val nameValidationError = remember(displayName, nameTouched) {
+        if (nameTouched) TalqentValidation.validateDisplayName(displayName) else null
+    }
+    val handleFormatError = remember(handle) {
+        TalqentValidation.validateUsernameFormat(handle, allowEmpty = true)
+    }
+    val handleInvalidOrTaken = handleFormatError != null ||
+        usernameCheckState is UsernameCheckState.Invalid ||
+        usernameCheckState is UsernameCheckState.Taken
+    val isCheckingUsername = cleanHandle.isNotEmpty() && usernameCheckState is UsernameCheckState.Checking
 
     GlassCanvas {
         Column(
@@ -812,7 +843,8 @@ fun HashSignupScreen(
             ) {
                 val signupMood = when {
                     creating -> MascotMood.SEND_DASH
-                    copied -> MascotMood.HAPPY
+                    nameValidationError != null || handleInvalidOrTaken || submitError != null -> MascotMood.ERROR
+                    copied || usernameCheckState is UsernameCheckState.Available -> MascotMood.HAPPY
                     else -> MascotMood.IDLE
                 }
                 val activeTextLen = if (handle.isNotEmpty()) handle.length else displayName.length
@@ -857,7 +889,11 @@ fun HashSignupScreen(
                 if (!isSignedInRotate) {
                     OutlinedTextField(
                         value = displayName,
-                        onValueChange = { displayName = it },
+                        onValueChange = {
+                            displayName = it
+                            nameTouched = true
+                            submitError = null
+                        },
                         label = { Text("Name") },
                         placeholder = {
                             Text("Your name", color = muted.copy(alpha = 0.65f))
@@ -869,6 +905,16 @@ fun HashSignupScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                         },
+                        isError = nameValidationError != null,
+                        supportingText = nameValidationError?.let { err ->
+                            {
+                                Text(
+                                    text = err,
+                                    color = g.danger,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        },
                         singleLine = true,
                         colors = clearGlassFieldColors(),
                         modifier = Modifier
@@ -879,7 +925,10 @@ fun HashSignupScreen(
                     Spacer(Modifier.height(10.dp))
                     OutlinedTextField(
                         value = handle,
-                        onValueChange = { handle = it },
+                        onValueChange = {
+                            handle = it
+                            submitError = null
+                        },
                         label = { Text("Username (optional)") },
                         placeholder = {
                             Text("@username", color = muted.copy(alpha = 0.65f))
@@ -891,9 +940,70 @@ fun HashSignupScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                         },
+                        trailingIcon = when {
+                            cleanHandle.isEmpty() -> null
+                            handleFormatError != null || usernameCheckState is UsernameCheckState.Invalid || usernameCheckState is UsernameCheckState.Taken -> {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = "Invalid or taken username",
+                                        tint = g.danger,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            usernameCheckState is UsernameCheckState.Checking -> {
+                                {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = g.brand
+                                    )
+                                }
+                            }
+                            usernameCheckState is UsernameCheckState.Available -> {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "Username available",
+                                        tint = g.onlineGreen,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            else -> null
+                        },
+                        isError = handleInvalidOrTaken,
+                        supportingText = if (cleanHandle.isNotEmpty()) {
+                            {
+                                val msg = when {
+                                    handleFormatError != null -> handleFormatError
+                                    usernameCheckState is UsernameCheckState.Invalid -> usernameCheckState.reason
+                                    usernameCheckState is UsernameCheckState.Taken -> usernameCheckState.reason
+                                    usernameCheckState is UsernameCheckState.Checking -> "Checking @$cleanHandle..."
+                                    usernameCheckState is UsernameCheckState.Available ->
+                                        if (usernameCheckState.verifiedRemote) "@${usernameCheckState.username} is available"
+                                        else "@${usernameCheckState.username} looks good (verified on signup)"
+                                    else -> "Letters, numbers, or _ (3–24 chars)"
+                                }
+                                val msgColor = when {
+                                    handleInvalidOrTaken -> g.danger
+                                    usernameCheckState is UsernameCheckState.Available -> g.onlineGreen
+                                    else -> muted
+                                }
+                                Text(
+                                    text = msg,
+                                    color = msgColor,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.testTag("signup_username_status")
+                                )
+                            }
+                        } else null,
                         singleLine = true,
                         colors = clearGlassFieldColors(),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("hash_signup_username_input"),
                         shape = RoundedCornerShape(18.dp)
                     )
                     Spacer(Modifier.height(14.dp))
@@ -998,21 +1108,49 @@ fun HashSignupScreen(
                     )
                 }
 
+                if (submitError != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = submitError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = g.danger,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
                 Spacer(Modifier.height(12.dp))
 
                 Button(
                     onClick = {
+                        if (!isSignedInRotate) {
+                            nameTouched = true
+                            val nameErr = TalqentValidation.validateDisplayName(displayName)
+                            if (nameErr != null) {
+                                submitError = nameErr
+                                return@Button
+                            }
+                            if (handleInvalidOrTaken) {
+                                submitError = handleFormatError
+                                    ?: (usernameCheckState as? UsernameCheckState.Taken)?.reason
+                                    ?: (usernameCheckState as? UsernameCheckState.Invalid)?.reason
+                                return@Button
+                            }
+                        }
                         val nameToUse = displayName.trim().ifBlank { "Talqent User" }
                         if (!isSignedInRotate && onRegisterLive != null) {
                             creating = true
-                            onRegisterLive(nameToUse, generatedHash) {
+                            submitError = null
+                            onRegisterLive(nameToUse, cleanHandle, generatedHash) { ok, err ->
                                 creating = false
+                                if (!ok && !err.isNullOrBlank()) {
+                                    submitError = err
+                                }
                             }
                         } else {
                             onCreateOrSave(nameToUse, generatedHash)
                         }
                     },
-                    enabled = savedAck && !creating,
+                    enabled = savedAck && !creating && (isSignedInRotate || (!handleInvalidOrTaken && !isCheckingUsername)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
@@ -1361,16 +1499,15 @@ fun AccountsScreen(
                     GlassRowItem(
                         Icons.Rounded.SwitchAccount,
                         "Switch Account",
-                        "$savedCount hash account${if (savedCount == 1) "" else "s"} on this device",
                         onClick = onOpenSwitchAccount,
                         testTag = "accounts_switch"
                     )
                     GlassDivider()
-                    GlassRowItem(Icons.Rounded.Devices, "Linked Devices", "Manage authorized phones & laptops", onClick = onOpenDevices, testTag = "accounts_devices")
+                    GlassRowItem(Icons.Rounded.Devices, "Linked Devices", onClick = onOpenDevices, testTag = "accounts_devices")
                     GlassDivider()
-                    GlassRowItem(Icons.Rounded.Key, "Hash Login", "Open another saved hash ID", onClick = onOpenHashLogin, testTag = "accounts_hash_login")
+                    GlassRowItem(Icons.Rounded.Key, "Hash Login", onClick = onOpenHashLogin, testTag = "accounts_hash_login")
                     GlassDivider()
-                    GlassRowItem(Icons.Rounded.PersonAdd, "Rotate Identity Hash", "Generate a fresh login hash", onClick = onOpenHashSignup, testTag = "accounts_hash_signup")
+                    GlassRowItem(Icons.Rounded.PersonAdd, "Rotate Identity Hash", onClick = onOpenHashSignup, testTag = "accounts_hash_signup")
                 }
             }
         }

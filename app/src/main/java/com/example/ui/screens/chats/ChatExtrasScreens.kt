@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.rounded.Drafts
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ScheduleSend
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Star
@@ -48,8 +50,10 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -57,6 +61,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,6 +87,9 @@ import com.example.data.model.Conversation
 import com.example.data.model.JoinRequest
 import com.example.data.model.ScheduledMessage
 import com.example.data.model.StatusPost
+import com.example.data.model.UiState
+import com.example.data.remote.RemoteSearchAgent
+import com.example.data.remote.RemoteSearchChat
 import com.example.ui.components.GlassCanvas
 import com.example.ui.components.GlassDivider
 import com.example.ui.components.GlassPanel
@@ -89,12 +97,15 @@ import com.example.ui.components.GlassPill
 import com.example.ui.components.GlassSubHeader
 import com.example.ui.components.TalqentAvatar
 import com.example.ui.components.TalqentEmptyState
+import com.example.ui.components.highlightSearchMatch
 import com.example.ui.theme.AccentSage
 import com.example.ui.theme.AccentSlate
 import com.example.ui.theme.AccentTerracotta
 import com.example.ui.theme.LocalTalqentGlass
+import com.example.ui.viewmodel.LiveSearchUiState
 import com.example.ui.theme.MonoLabelStyle
 import com.example.ui.theme.PillShape
+import com.example.ui.viewmodel.TalqentValidation
 
 /** Screen 5: Archived Chats */
 @Composable
@@ -416,7 +427,7 @@ fun NewGroupScreen(
                         OutlinedTextField(
                             value = memberCodesInput,
                             onValueChange = { memberCodesInput = it },
-                            label = { Text("Invite member codes (optional, comma-separated)") },
+                            label = { Text("Invite @usernames (optional, comma-separated)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp)
@@ -546,45 +557,98 @@ fun BroadcastListsScreen(
 @Composable
 fun DiscoverChannelsScreen(
     channels: List<Conversation> = emptyList(),
+    discoveredChannels: UiState<List<RemoteSearchChat>> = UiState.Success(emptyList()),
+    onRefreshDiscover: () -> Unit = {},
     onJoinByCode: (String) -> Unit,
+    onJoinByCodeAsync: ((String, (Boolean, String?, String?) -> Unit) -> Unit)? = null,
+    onJoinDiscoveredAsync: ((String, (Boolean, String?, String?) -> Unit) -> Unit)? = null,
     onCreateChannel: (String, String) -> Unit,
     onOpenChat: (String) -> Unit,
     onOpenStats: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val g = LocalTalqentGlass.current
-    var channelCode by remember { mutableStateOf("") }
+    var channelUrl by remember { mutableStateOf("") }
+    var joinBusy by remember { mutableStateOf(false) }
+    var joinError by remember { mutableStateOf<String?>(null) }
+    var joiningDiscoveredCode by remember { mutableStateOf<String?>(null) }
     var newTitle by remember { mutableStateOf("") }
     var newAbout by remember { mutableStateOf("") }
+    var createError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        onRefreshDiscover()
+    }
+
+    val extractedToken = remember(channelUrl) {
+        TalqentValidation.extractInviteCodeFromUrl(channelUrl)
+    }
+    val urlError = remember(channelUrl, extractedToken) {
+        val t = channelUrl.trim()
+        if (t.isNotEmpty() && extractedToken == null) "Paste a valid invite link (https://chat.coinivo.bond/join/...)." else null
+    }
+
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
             GlassSubHeader("Channels", "${channels.size} joined", onBack = onBack)
             LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
                     GlassPanel {
-                        Text("Join Channel by Invite Code", style = MaterialTheme.typography.titleSmall)
+                        Text("Join Channel by Invite Link", style = MaterialTheme.typography.titleSmall)
                         Spacer(Modifier.height(8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
-                                value = channelCode,
-                                onValueChange = { channelCode = it },
-                                placeholder = { Text("Enter channel code") },
+                                value = channelUrl,
+                                onValueChange = {
+                                    channelUrl = it
+                                    joinError = null
+                                },
+                                placeholder = { Text("https://chat.coinivo.bond/join/...") },
+                                isError = urlError != null || joinError != null,
                                 singleLine = true,
-                                modifier = Modifier.weight(1f).testTag("channel_join_code_input"),
+                                modifier = Modifier.weight(1f).testTag("channel_join_url_input"),
                                 shape = RoundedCornerShape(14.dp)
                             )
                             Button(
                                 onClick = {
-                                    if (channelCode.isNotBlank()) {
-                                        onJoinByCode(channelCode.trim())
-                                        channelCode = ""
+                                    val clean = channelUrl.trim()
+                                    if (TalqentValidation.extractInviteCodeFromUrl(clean) == null) {
+                                        joinError = "Paste a valid invite link (https://chat.coinivo.bond/join/...)."
+                                        return@Button
+                                    }
+                                    if (onJoinByCodeAsync != null) {
+                                        joinBusy = true
+                                        joinError = null
+                                        onJoinByCodeAsync(clean) { ok, chatId, err ->
+                                            joinBusy = false
+                                            if (ok) {
+                                                channelUrl = ""
+                                                if (!chatId.isNullOrBlank()) onOpenChat(chatId)
+                                            } else {
+                                                joinError = err ?: "Could not join channel."
+                                            }
+                                        }
+                                    } else {
+                                        onJoinByCode(clean)
+                                        channelUrl = ""
                                     }
                                 },
-                                enabled = channelCode.isNotBlank(),
-                                modifier = Modifier.height(50.dp).testTag("join_channel_code_btn"),
+                                enabled = extractedToken != null && !joinBusy,
+                                modifier = Modifier.height(50.dp).testTag("join_channel_url_btn"),
                                 shape = PillShape,
                                 colors = ButtonDefaults.buttonColors(containerColor = g.brand, contentColor = g.onBrand)
-                            ) { Text("Join") }
+                            ) {
+                                if (joinBusy) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = g.onBrand)
+                                } else {
+                                    Text("Join")
+                                }
+                            }
+                        }
+                        val errTxt = joinError ?: urlError
+                        if (!errTxt.isNullOrBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(errTxt, style = MaterialTheme.typography.bodySmall, color = g.danger)
                         }
                     }
                 }
@@ -594,8 +658,15 @@ fun DiscoverChannelsScreen(
                         Spacer(Modifier.height(8.dp))
                         OutlinedTextField(
                             value = newTitle,
-                            onValueChange = { newTitle = it },
+                            onValueChange = {
+                                newTitle = it
+                                createError = null
+                            },
                             label = { Text("Channel name") },
+                            isError = createError != null,
+                            supportingText = createError?.let { msg ->
+                                { Text(msg, color = g.danger, style = MaterialTheme.typography.bodySmall) }
+                            },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(14.dp)
@@ -612,17 +683,118 @@ fun DiscoverChannelsScreen(
                         Spacer(Modifier.height(10.dp))
                         Button(
                             onClick = {
-                                if (newTitle.isNotBlank()) {
-                                    onCreateChannel(newTitle.trim(), newAbout.trim())
-                                    newTitle = ""
-                                    newAbout = ""
+                                val cleanTitle = newTitle.trim()
+                                if (cleanTitle.length < 2) {
+                                    createError = "Channel name must be at least 2 characters."
+                                    return@Button
                                 }
+                                onCreateChannel(cleanTitle, newAbout.trim())
+                                newTitle = ""
+                                newAbout = ""
+                                createError = null
                             },
-                            enabled = newTitle.isNotBlank(),
+                            enabled = newTitle.trim().length >= 2,
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("create_channel_btn"),
                             shape = PillShape,
                             colors = ButtonDefaults.buttonColors(containerColor = g.brand, contentColor = g.onBrand)
                         ) { Text("Create Channel") }
+                    }
+                }
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Discover Directory", style = MaterialTheme.typography.titleSmall)
+                        IconButton(onClick = onRefreshDiscover) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh channels", tint = g.brand, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+                when (discoveredChannels) {
+                    is UiState.Loading -> {
+                        item {
+                            GlassPanel {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = g.brand)
+                                    Text("Loading public channels...", style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                        }
+                    }
+                    is UiState.Error -> {
+                        item {
+                            GlassPanel {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text("Couldn't load directory", style = MaterialTheme.typography.titleSmall, color = g.danger)
+                                        Text(discoveredChannels.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    GlassPill(onClick = onRefreshDiscover) {
+                                        Text("Retry", style = MaterialTheme.typography.labelMedium, color = g.brand)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    is UiState.Success -> {
+                        val existingIds = channels.map { it.id }.toSet()
+                        val remoteList = discoveredChannels.data.filterNot { it.id in existingIds }
+                        if (remoteList.isNotEmpty()) {
+                            items(remoteList, key = { "disc_${it.id}_${it.code}" }) { rc ->
+                                val codeOrId = rc.code.ifBlank { rc.id }
+                                GlassPanel {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        TalqentAvatar(rc.title.take(2), "teal", 44.dp)
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(rc.title, style = MaterialTheme.typography.titleSmall)
+                                            Text(
+                                                rc.about.ifBlank { "${rc.memberCount} members" },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        GlassPill(
+                                            selected = true,
+                                            onClick = {
+                                                val joiner = onJoinDiscoveredAsync ?: onJoinByCodeAsync
+                                                if (joiner != null) {
+                                                    joiningDiscoveredCode = codeOrId
+                                                    joiner(codeOrId) { ok, chatId, err ->
+                                                        joiningDiscoveredCode = null
+                                                        if (ok && !chatId.isNullOrBlank()) {
+                                                            onOpenChat(chatId)
+                                                        } else if (!ok) {
+                                                            joinError = err ?: "Could not join ${rc.title}"
+                                                        }
+                                                    }
+                                                } else {
+                                                    onJoinByCode(codeOrId)
+                                                }
+                                            }
+                                        ) {
+                                            if (joiningDiscoveredCode == codeOrId) {
+                                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = g.onBrand)
+                                            } else {
+                                                Text("Join", style = MaterialTheme.typography.labelMedium, color = g.onBrand)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 if (channels.isEmpty()) {
@@ -630,8 +802,8 @@ fun DiscoverChannelsScreen(
                         GlassPanel {
                             TalqentEmptyState(
                                 icon = Icons.Rounded.Explore,
-                                title = "No channels yet",
-                                subtitle = "Join a channel using an invite code or create a broadcast channel above."
+                                title = "No joined channels yet",
+                                subtitle = "Join a channel using an invite link or create a broadcast channel above."
                             )
                         }
                     }
@@ -852,28 +1024,89 @@ fun AdminLogScreen(logs: List<AdminLogEntry>, onBack: () -> Unit) {
     }
 }
 
-/** Screen 16: Connect by Code or @username */
+/** Screen 16: Find & Connect by @username */
 @Composable
 fun ConnectNearbyScreen(
     myAgentCode: String = "",
     myHandle: String = "",
+    liveSearchState: LiveSearchUiState = LiveSearchUiState(),
+    onSearchQueryChanged: (String) -> Unit = {},
     onConnectByCode: (String) -> Unit,
-    onJoinGroupByCode: (String) -> Unit,
+    onJoinGroupByCode: (String) -> Unit = {},
+    onConnectByCodeAsync: ((String, (Boolean, String?, String?) -> Unit) -> Unit)? = null,
+    onJoinGroupByCodeAsync: ((String, (Boolean, String?, String?) -> Unit) -> Unit)? = null,
+    onOpenChat: (String) -> Unit = {},
     onCopyNotice: (String) -> Unit = {},
     onBack: () -> Unit
 ) {
     val g = LocalTalqentGlass.current
     val clipboard = LocalClipboardManager.current
-    var targetCode by remember { mutableStateOf("") }
+    var targetUsername by remember { mutableStateOf("") }
+    var connectingTarget by remember { mutableStateOf<String?>(null) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val cleanUsername = remember(targetUsername) {
+        TalqentValidation.normalizeUsername(targetUsername)
+    }
+    val formatError = remember(cleanUsername, targetUsername) {
+        if (targetUsername.isBlank()) null
+        else TalqentValidation.validateUsernameFormat(cleanUsername, allowEmpty = false)
+    }
+
+    LaunchedEffect(targetUsername) {
+        onSearchQueryChanged(targetUsername)
+    }
+
+    val liveMatches = remember(liveSearchState.results.agents, targetUsername) {
+        if (targetUsername.isBlank()) emptyList()
+        else liveSearchState.results.agents.filter { it.username.isNotBlank() }
+    }
+
     val pulse by rememberInfiniteTransition(label = "radar").animateFloat(
         initialValue = 0.25f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Restart),
         label = "pulse"
     )
+
+    fun startChatWith(handle: String) {
+        val norm = TalqentValidation.normalizeUsername(handle)
+        val err = TalqentValidation.validateUsernameFormat(norm, allowEmpty = false)
+        if (err != null) {
+            errorMsg = err
+            return
+        }
+        val formatted = "@$norm"
+        if (onConnectByCodeAsync != null) {
+            connectingTarget = formatted
+            errorMsg = null
+            onConnectByCodeAsync(formatted) { ok, chatId, serverErr ->
+                connectingTarget = null
+                if (ok) {
+                    targetUsername = ""
+                    if (!chatId.isNullOrBlank()) onOpenChat(chatId)
+                } else {
+                    errorMsg = serverErr ?: "No user found for $formatted."
+                }
+            }
+        } else {
+            onConnectByCode(formatted)
+            targetUsername = ""
+        }
+    }
+
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
-            GlassSubHeader("Connect", "Direct agent code or @username", onBack = onBack)
+            GlassSubHeader("Find People", "Search & connect by @username", onBack = onBack)
+            if (liveSearchState.isSearching && targetUsername.isNotBlank()) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
+                    color = g.brand,
+                    trackColor = g.glassDivider
+                )
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
@@ -882,91 +1115,158 @@ fun ConnectNearbyScreen(
             ) {
                 item {
                     GlassPanel(modifier = Modifier.fillMaxWidth()) {
-                        Text("Connect via Code or @username", style = MaterialTheme.typography.titleSmall)
+                        Text("Connect by @username", style = MaterialTheme.typography.titleSmall)
                         Spacer(Modifier.height(8.dp))
                         OutlinedTextField(
-                            value = targetCode,
-                            onValueChange = { targetCode = it },
-                            placeholder = { Text("Enter agent code, @username, or group code") },
+                            value = targetUsername,
+                            onValueChange = {
+                                targetUsername = it
+                                errorMsg = null
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.AlternateEmail,
+                                    contentDescription = null,
+                                    tint = g.brand
+                                )
+                            },
+                            placeholder = { Text("Enter @username (e.g. alex)") },
+                            isError = formatError != null || !errorMsg.isNullOrBlank(),
+                            supportingText = (errorMsg ?: formatError)?.let { msg ->
+                                { Text(msg, color = g.danger, style = MaterialTheme.typography.bodySmall) }
+                            },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("connect_code_input"),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("connect_code_input"),
                             shape = RoundedCornerShape(14.dp)
                         )
                         Spacer(Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Button(
+                            onClick = { startChatWith(targetUsername) },
+                            enabled = targetUsername.isNotBlank() && formatError == null && connectingTarget == null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("connect_direct_code_btn"),
+                            shape = PillShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = g.brand, contentColor = g.onBrand)
                         ) {
-                            Button(
-                                onClick = {
-                                    if (targetCode.isNotBlank()) {
-                                        onConnectByCode(targetCode.trim())
-                                        targetCode = ""
-                                    }
-                                },
-                                enabled = targetCode.isNotBlank(),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("connect_direct_code_btn"),
-                                shape = PillShape,
-                                colors = ButtonDefaults.buttonColors(containerColor = g.brand, contentColor = g.onBrand)
-                            ) {
+                            if (connectingTarget != null) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = g.onBrand)
+                            } else {
                                 Text("Open Chat")
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    if (targetCode.isNotBlank()) {
-                                        onJoinGroupByCode(targetCode.trim())
-                                        targetCode = ""
-                                    }
-                                },
-                                enabled = targetCode.isNotBlank(),
-                                modifier = Modifier.weight(1f).height(48.dp).testTag("join_group_code_btn"),
-                                shape = PillShape
-                            ) {
-                                Text("Join Group")
-                            }
                         }
                     }
                 }
-                if (myAgentCode.isNotBlank() || myHandle.isNotBlank()) {
+
+                if (liveMatches.isNotEmpty()) {
                     item {
                         GlassPanel(modifier = Modifier.fillMaxWidth()) {
-                            Text("Your Connect Details", style = MaterialTheme.typography.titleSmall)
-                            Spacer(Modifier.height(6.dp))
-                            if (myAgentCode.isNotBlank()) {
+                            Text(
+                                text = "Live Matches (${liveMatches.size})",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = g.brand
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            liveMatches.forEachIndexed { idx, agent ->
+                                val agentHandle = "@${TalqentValidation.normalizeUsername(agent.username)}"
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { startChatWith(agentHandle) }
+                                        .padding(vertical = 8.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text("Agent Code", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(myAgentCode, style = MonoLabelStyle, color = g.brand)
+                                    TalqentAvatar(
+                                        initials = agent.name.take(2).ifBlank { "TQ" },
+                                        tone = "teal",
+                                        size = 42.dp
+                                    )
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = highlightSearchMatch(agent.name.ifBlank { agentHandle }, cleanUsername, g.brand),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = highlightSearchMatch(agentHandle, cleanUsername, g.brand),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                    IconButton(onClick = {
-                                        clipboard.setText(AnnotatedString(myAgentCode))
-                                        onCopyNotice("Agent code copied")
-                                    }) {
-                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy agent code", tint = g.brand)
+                                    GlassPill(selected = true, onClick = { startChatWith(agentHandle) }) {
+                                        if (connectingTarget == agentHandle) {
+                                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = g.onBrand)
+                                        } else {
+                                            Text("Message", style = MaterialTheme.typography.labelMedium, color = g.onBrand)
+                                        }
                                     }
                                 }
-                            }
-                            if (myHandle.isNotBlank()) {
-                                Spacer(Modifier.height(4.dp))
-                                Text("Username: $myHandle", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (idx < liveMatches.lastIndex) GlassDivider()
                             }
                         }
                     }
                 }
+
                 item {
-                    Box(modifier = Modifier.size(160.dp), contentAlignment = Alignment.Center) {
+                    GlassPanel(modifier = Modifier.fillMaxWidth()) {
+                        Text("Your @username", style = MaterialTheme.typography.titleSmall)
+                        Spacer(Modifier.height(6.dp))
+                        val displayHandle = TalqentValidation.normalizeUsername(myHandle)
+                        if (displayHandle.isNotBlank()) {
+                            val fullHandle = "@$displayHandle"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        fullHandle,
+                                        style = MonoLabelStyle,
+                                        color = g.brand
+                                    )
+                                    Text(
+                                        "Share this handle so anyone can find and message you",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(onClick = {
+                                    clipboard.setText(AnnotatedString(fullHandle))
+                                    onCopyNotice("$fullHandle copied")
+                                }) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy @username", tint = g.brand)
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Set your @username in Profile -> Edit profile so people can find you by handle.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    Box(modifier = Modifier.size(150.dp), contentAlignment = Alignment.Center) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val r = size.minDimension / 2f
                             drawCircle(color = g.brand.copy(alpha = 0.10f), radius = r)
                             drawCircle(color = g.brand.copy(alpha = (1f - pulse) * 0.45f), radius = r * pulse, style = Stroke(4f))
                             drawCircle(color = g.brand.copy(alpha = 0.25f), radius = r * 0.58f, style = Stroke(2f))
                         }
-                        Box(modifier = Modifier.size(56.dp).clip(CircleShape).background(g.brand), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Radar, contentDescription = "Live Talqent directory", tint = g.onBrand, modifier = Modifier.size(26.dp))
+                        Box(modifier = Modifier.size(54.dp).clip(CircleShape).background(g.brand), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.AlternateEmail, contentDescription = "Live Talqent directory", tint = g.onBrand, modifier = Modifier.size(26.dp))
                         }
                     }
                 }

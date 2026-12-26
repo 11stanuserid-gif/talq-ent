@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -314,75 +315,73 @@ fun ToolsScreen(onNavigate: (String) -> Unit, onBack: () -> Unit) {
                 item {
                     GlassPanel(contentPadding = PaddingValues(8.dp)) {
                         Text("Messaging & Rooms", style = MaterialTheme.typography.labelLarge, color = g.brand, modifier = Modifier.padding(12.dp))
-                        GlassRowItem(Icons.Rounded.AutoAwesome, "Talqent AI", "Live Gemini streaming assistant", onClick = { onNavigate(TalqentRoutes.AI_ASSISTANT) })
+                        GlassRowItem(Icons.Rounded.GroupAdd, "New Group", onClick = { onNavigate(TalqentRoutes.NEW_GROUP) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.GroupAdd, "New Group", "Create a group chat", onClick = { onNavigate(TalqentRoutes.NEW_GROUP) })
+                        GlassRowItem(Icons.Rounded.Campaign, "Broadcast Lists", onClick = { onNavigate(TalqentRoutes.BROADCAST_LISTS) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.Campaign, "Broadcast Lists", "Message multiple contacts", onClick = { onNavigate(TalqentRoutes.BROADCAST_LISTS) })
+                        GlassRowItem(Icons.Rounded.Explore, "Discover Channels", onClick = { onNavigate(TalqentRoutes.DISCOVER_CHANNELS) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.Explore, "Discover Channels", "Find curated channels", onClick = { onNavigate(TalqentRoutes.DISCOVER_CHANNELS) })
+                        GlassRowItem(Icons.Rounded.ScheduleSend, "Scheduled Messages", onClick = { onNavigate(TalqentRoutes.SCHEDULED_MESSAGES) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.ScheduleSend, "Scheduled Messages", "Manage queued texts", onClick = { onNavigate(TalqentRoutes.SCHEDULED_MESSAGES) })
+                        GlassRowItem(Icons.Rounded.Drafts, "Drafts", onClick = { onNavigate(TalqentRoutes.DRAFTS) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.Drafts, "Drafts", "Resume unsent replies", onClick = { onNavigate(TalqentRoutes.DRAFTS) })
+                        GlassRowItem(Icons.Rounded.Star, "Starred Messages", onClick = { onNavigate(TalqentRoutes.STARRED_MESSAGES) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.Star, "Starred Messages", "Bookmarked highlights", onClick = { onNavigate(TalqentRoutes.STARRED_MESSAGES) })
+                        GlassRowItem(Icons.Rounded.Archive, "Archived Chats", onClick = { onNavigate(TalqentRoutes.ARCHIVED_CHATS) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.Archive, "Archived Chats", "Quiet threads", onClick = { onNavigate(TalqentRoutes.ARCHIVED_CHATS) })
+                        GlassRowItem(Icons.Rounded.VisibilityOff, "Hidden Chats", onClick = { onNavigate(TalqentRoutes.HIDDEN_CHATS) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.VisibilityOff, "Hidden Chats", "Vault-protected chats", onClick = { onNavigate(TalqentRoutes.HIDDEN_CHATS) })
-                        GlassDivider()
-                        GlassRowItem(Icons.Rounded.Radar, "Connect Nearby", "Local proximity discovery", onClick = { onNavigate(TalqentRoutes.CONNECT_NEARBY) })
+                        GlassRowItem(Icons.Rounded.AlternateEmail, "Find by @username", onClick = { onNavigate(TalqentRoutes.CONNECT_NEARBY) })
                     }
                 }
                 item {
                     GlassPanel(contentPadding = PaddingValues(8.dp)) {
                         Text("Calls, Media & Moderation", style = MaterialTheme.typography.labelLarge, color = g.brand, modifier = Modifier.padding(12.dp))
-                        GlassRowItem(Icons.Rounded.Dialpad, "Dialpad", "Direct dial", onClick = { onNavigate(TalqentRoutes.DIALPAD) })
+                        GlassRowItem(Icons.Rounded.Dialpad, "Dialpad", onClick = { onNavigate(TalqentRoutes.DIALPAD) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.Event, "Meetings", "Upcoming rooms", onClick = { onNavigate(TalqentRoutes.MEETINGS) })
+                        GlassRowItem(Icons.Rounded.Event, "Meetings", onClick = { onNavigate(TalqentRoutes.MEETINGS) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.PhotoCamera, "Camera & Photo Editor", "Capture, crop, filter", onClick = { onNavigate(TalqentRoutes.camera()) })
+                        GlassRowItem(Icons.Rounded.PhotoCamera, "Camera & Photo Editor", onClick = { onNavigate(TalqentRoutes.camera()) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.AutoStories, "Memories", "Throwback highlights", onClick = { onNavigate(TalqentRoutes.MEMORIES) })
+                        GlassRowItem(Icons.Rounded.AutoStories, "Memories", onClick = { onNavigate(TalqentRoutes.MEMORIES) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.BarChart, "Wrapped Stats", "Your messaging snapshot", onClick = { onNavigate(TalqentRoutes.WRAPPED_STATS) })
+                        GlassRowItem(Icons.Rounded.BarChart, "Wrapped Stats", onClick = { onNavigate(TalqentRoutes.WRAPPED_STATS) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.PersonAdd, "Join Requests", "Approve or decline members", onClick = { onNavigate(TalqentRoutes.JOIN_REQUESTS) })
+                        GlassRowItem(Icons.Rounded.PersonAdd, "Join Requests", onClick = { onNavigate(TalqentRoutes.JOIN_REQUESTS) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.AdminPanelSettings, "Admin Log", "Append-only moderation trail", onClick = { onNavigate(TalqentRoutes.ADMIN_LOG) })
+                        GlassRowItem(Icons.Rounded.AdminPanelSettings, "Admin Log", onClick = { onNavigate(TalqentRoutes.ADMIN_LOG) })
                     }
                 }
                 item {
                     GlassPanel(contentPadding = PaddingValues(8.dp)) {
                         Text("Appearance & Account", style = MaterialTheme.typography.labelLarge, color = g.brand, modifier = Modifier.padding(12.dp))
-                        GlassRowItem(Icons.Rounded.ColorLens, "Theme & Colours", "Light, dark & accents", onClick = { onNavigate(TalqentRoutes.THEME_COLOURS) })
+                        GlassRowItem(Icons.Rounded.ColorLens, "Theme & Colours", onClick = { onNavigate(TalqentRoutes.THEME_COLOURS) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.FormatSize, "Font Size", "Comfortable reading scale", onClick = { onNavigate(TalqentRoutes.FONT_SIZE) })
+                        GlassRowItem(Icons.Rounded.FormatSize, "Font Size", onClick = { onNavigate(TalqentRoutes.FONT_SIZE) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.Wallpaper, "Chat Wallpaper", "Pure white, frost, smoke, dots", onClick = { onNavigate(TalqentRoutes.WALLPAPER) })
+                        GlassRowItem(Icons.Rounded.Wallpaper, "Chat Wallpaper", onClick = { onNavigate(TalqentRoutes.WALLPAPER) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.QrCode2, "My QR Code", "Share contact card", onClick = { onNavigate(TalqentRoutes.QR_CODE) })
+                        GlassRowItem(Icons.Rounded.QrCode2, "My QR Code", onClick = { onNavigate(TalqentRoutes.QR_CODE) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.Devices, "Linked Devices", "Manage sessions", onClick = { onNavigate(TalqentRoutes.LINKED_DEVICES) })
+                        GlassRowItem(Icons.Rounded.Devices, "Linked Devices", onClick = { onNavigate(TalqentRoutes.LINKED_DEVICES) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.SwitchAccount, "Accounts", "Active hash identity", onClick = { onNavigate(TalqentRoutes.ACCOUNTS) })
+                        GlassRowItem(Icons.Rounded.SwitchAccount, "Accounts", onClick = { onNavigate(TalqentRoutes.ACCOUNTS) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.Lock, "Lock Setup", "Passcode & biometrics", onClick = { onNavigate(TalqentRoutes.LOCK_SETUP) })
+                        GlassRowItem(Icons.Rounded.Lock, "Lock Setup", onClick = { onNavigate(TalqentRoutes.LOCK_SETUP) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.Security, "Privacy", "Visibility & receipts", onClick = { onNavigate(TalqentRoutes.PRIVACY) })
+                        GlassRowItem(Icons.Rounded.Security, "Privacy", onClick = { onNavigate(TalqentRoutes.PRIVACY) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.Block, "Blocked Users", "Manage restricted peers", onClick = { onNavigate(TalqentRoutes.BLOCKED_USERS) })
+                        GlassRowItem(Icons.Rounded.Block, "Blocked Users", onClick = { onNavigate(TalqentRoutes.BLOCKED_USERS) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.Backup, "Backup & Restore", "Local hash snapshot", onClick = { onNavigate(TalqentRoutes.BACKUP_RESTORE) })
+                        GlassRowItem(Icons.Rounded.Backup, "Backup & Restore", onClick = { onNavigate(TalqentRoutes.BACKUP_RESTORE) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.Storage, "Storage Usage", "Breakdown & cache", onClick = { onNavigate(TalqentRoutes.STORAGE_USAGE) })
+                        GlassRowItem(Icons.Rounded.Storage, "Storage Usage", onClick = { onNavigate(TalqentRoutes.STORAGE_USAGE) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.Email, "Email Recovery", "Account safety email", onClick = { onNavigate(TalqentRoutes.EMAIL_RECOVERY) })
+                        GlassRowItem(Icons.Rounded.Email, "Email Recovery", onClick = { onNavigate(TalqentRoutes.EMAIL_RECOVERY) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.BatteryChargingFull, "Battery Help", "Reliable background alerts", onClick = { onNavigate(TalqentRoutes.BATTERY_HELP) })
+                        GlassRowItem(Icons.Rounded.BatteryChargingFull, "Battery Help", onClick = { onNavigate(TalqentRoutes.BATTERY_HELP) })
                         GlassDivider()
-                        GlassRowItem(Icons.Rounded.Policy, "Privacy Policy", "Data handling overview", onClick = { onNavigate(TalqentRoutes.PRIVACY_POLICY) })
+                        GlassRowItem(Icons.Rounded.Policy, "Privacy Policy", onClick = { onNavigate(TalqentRoutes.PRIVACY_POLICY) })
                     }
                 }
             }

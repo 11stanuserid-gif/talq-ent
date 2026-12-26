@@ -27,19 +27,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FilterFrames
 import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Settings
@@ -49,6 +53,7 @@ import androidx.compose.material.icons.rounded.Tablet
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +61,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +91,8 @@ import com.example.ui.components.GlassPill
 import com.example.ui.components.GlassRowItem
 import com.example.ui.components.GlassSubHeader
 import com.example.ui.components.GlassToggleRow
+import com.example.ui.components.ResponsiveGlassContainer
+import com.example.ui.components.SeamlessGlassSheet
 import com.example.ui.components.TalqentAvatar
 import com.example.ui.components.liquidTouch
 import com.example.ui.navigation.TalqentRoutes
@@ -91,6 +100,8 @@ import com.example.ui.theme.AccentTerracotta
 import com.example.ui.theme.LocalTalqentGlass
 import com.example.ui.theme.MonoLabelStyle
 import com.example.ui.theme.PillShape
+import com.example.ui.viewmodel.TalqentValidation
+import com.example.ui.viewmodel.UsernameCheckState
 
 /** Screen 44: Talqent — Profile (Glass) — exact HTML layout parity */
 @Composable
@@ -152,12 +163,18 @@ fun ProfileScreen(
                 )
             }
 
-            LazyColumn(
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 112.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ResponsiveGlassContainer(
+                maxWidth = 640.dp,
+                fillHeight = true,
+                modifier = Modifier.weight(1f)
             ) {
-                // Compact Horizontal Glass Profile Hero Card
-                item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 10.dp, end = 10.dp, top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Compact Horizontal Glass Profile Hero Card
                     GlassPanel(
                         cornerRadius = 24.dp,
                         contentPadding = PaddingValues(16.dp),
@@ -224,11 +241,12 @@ fun ProfileScreen(
                                         }
                                     }
                                 }
+                                val cleanPhone = profile.phone.takeIf { it.isNotBlank() && !it.startsWith("Code:", ignoreCase = true) }
                                 Text(
                                     text = listOfNotNull(
                                         profile.handle.takeIf { it.isNotBlank() },
-                                        profile.phone.ifBlank { profile.hashCodeId.take(12) }.takeIf { it.isNotBlank() }
-                                    ).joinToString(" · ").ifBlank { "Private hash identity" },
+                                        cleanPhone
+                                    ).joinToString(" · ").ifBlank { "Tap Edit profile to set @username" },
                                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
@@ -273,59 +291,64 @@ fun ProfileScreen(
                             }
                         }
                     }
-                }
 
-                // Preferences Card (clean primary labels only)
-                item {
-                    GlassPanel(cornerRadius = 24.dp, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)) {
-                        GlassToggleRow(
-                            icon = Icons.Rounded.Notifications,
-                            title = "Notifications",
-                            checked = notificationsEnabled,
-                            onCheckedChange = onToggleNotifications,
-                            testTag = "profile_notif_toggle"
-                        )
-                        GlassDivider()
-                        GlassRowItem(
-                            Icons.Rounded.Lock,
-                            "Privacy & Security",
-                            onClick = { onNavigate(TalqentRoutes.PRIVACY) },
-                            testTag = "profile_privacy_row"
-                        )
-                        GlassDivider()
-                        GlassRowItem(
-                            Icons.Rounded.DataUsage,
-                            "Storage & Media",
-                            onClick = { onNavigate(TalqentRoutes.STORAGE_USAGE) },
-                            testTag = "profile_storage_row"
-                        )
-                    }
-                }
-
-                // Account, Settings & Session Card (clean primary labels only)
-                item {
-                    GlassPanel(cornerRadius = 24.dp, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)) {
-                        GlassRowItem(
-                            Icons.Rounded.Devices,
-                            "Linked Devices",
-                            onClick = { onNavigate(TalqentRoutes.LINKED_DEVICES) },
-                            testTag = "profile_devices_row"
-                        )
-                        GlassDivider()
-                        GlassRowItem(
-                            Icons.Rounded.Settings,
-                            "Settings",
-                            onClick = { onNavigate(TalqentRoutes.SETTINGS) },
-                            testTag = "profile_settings_row"
-                        )
-                        GlassDivider()
-                        GlassRowItem(
-                            Icons.AutoMirrored.Rounded.Logout,
-                            "Sign out",
-                            iconTint = g.danger,
-                            onClick = onSignOut,
-                            testTag = "profile_sign_out_row"
-                        )
+                    // Seamless Full-Bottom Sheet (no bottom border/square cutoff)
+                    SeamlessGlassSheet(
+                        cornerRadius = 26.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 8.dp, bottom = 112.dp)
+                        ) {
+                            item(key = "profile_rows_all") {
+                                GlassToggleRow(
+                                    icon = Icons.Rounded.Notifications,
+                                    title = "Notifications",
+                                    checked = notificationsEnabled,
+                                    onCheckedChange = onToggleNotifications,
+                                    testTag = "profile_notif_toggle"
+                                )
+                                GlassDivider()
+                                GlassRowItem(
+                                    Icons.Rounded.Lock,
+                                    "Privacy & Security",
+                                    onClick = { onNavigate(TalqentRoutes.PRIVACY) },
+                                    testTag = "profile_privacy_row"
+                                )
+                                GlassDivider()
+                                GlassRowItem(
+                                    Icons.Rounded.DataUsage,
+                                    "Storage & Media",
+                                    onClick = { onNavigate(TalqentRoutes.STORAGE_USAGE) },
+                                    testTag = "profile_storage_row"
+                                )
+                                GlassDivider()
+                                GlassRowItem(
+                                    Icons.Rounded.Devices,
+                                    "Linked Devices",
+                                    onClick = { onNavigate(TalqentRoutes.LINKED_DEVICES) },
+                                    testTag = "profile_devices_row"
+                                )
+                                GlassDivider()
+                                GlassRowItem(
+                                    Icons.Rounded.Settings,
+                                    "Settings",
+                                    onClick = { onNavigate(TalqentRoutes.SETTINGS) },
+                                    testTag = "profile_settings_row"
+                                )
+                                GlassDivider()
+                                GlassRowItem(
+                                    Icons.AutoMirrored.Rounded.Logout,
+                                    "Sign out",
+                                    iconTint = g.danger,
+                                    onClick = onSignOut,
+                                    testTag = "profile_sign_out_row"
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -337,7 +360,11 @@ fun ProfileScreen(
 @Composable
 fun EditProfileScreen(
     profile: UserProfile,
-    onSave: (Map<String, Any>) -> Unit,
+    usernameCheckState: UsernameCheckState = UsernameCheckState.Idle,
+    onCheckUsername: (String, String) -> Unit = { _, _ -> },
+    onResetUsernameCheck: () -> Unit = {},
+    onSaveProfileAsync: ((displayName: String, handle: String, bio: String, statusText: String, phone: String, onDone: (Boolean, String?) -> Unit) -> Unit)? = null,
+    onSave: (Map<String, Any>) -> Unit = {},
     onBack: () -> Unit
 ) {
     val g = LocalTalqentGlass.current
@@ -346,41 +373,205 @@ fun EditProfileScreen(
     var bio by remember(profile.bio) { mutableStateOf(profile.bio) }
     var statusText by remember(profile.statusText) { mutableStateOf(profile.statusText) }
     var phone by remember(profile.phone) { mutableStateOf(profile.phone) }
+    var saving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(handle, profile.handle) {
+        onCheckUsername(handle, profile.handle)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onResetUsernameCheck() }
+    }
+
+    val nameError = remember(name) { TalqentValidation.validateDisplayName(name) }
+    val cleanHandle = remember(handle) { TalqentValidation.normalizeUsername(handle) }
+    val currentCleanHandle = remember(profile.handle) { TalqentValidation.normalizeUsername(profile.handle) }
+    val handleFormatError = remember(handle) { TalqentValidation.validateUsernameFormat(handle, allowEmpty = true) }
+    val handleChanged = cleanHandle != currentCleanHandle
+    val handleHasError = handleFormatError != null ||
+        usernameCheckState is UsernameCheckState.Invalid ||
+        usernameCheckState is UsernameCheckState.Taken
+    val isCheckingHandle = handleChanged && cleanHandle.isNotEmpty() && usernameCheckState is UsernameCheckState.Checking
 
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
             GlassSubHeader("Edit Profile", "Saved under your hash ID", onBack = onBack)
-            Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 GlassPanel {
-                    OutlinedTextField(name, { name = it }, label = { Text("Display name") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("edit_name_input"), shape = RoundedCornerShape(14.dp))
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = {
+                            name = it
+                            saveError = null
+                        },
+                        label = { Text("Display name") },
+                        leadingIcon = { Icon(Icons.Rounded.PersonOutline, contentDescription = null) },
+                        isError = nameError != null,
+                        supportingText = nameError?.let { err ->
+                            { Text(err, color = g.danger, style = MaterialTheme.typography.bodySmall) }
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_name_input"),
+                        shape = RoundedCornerShape(14.dp)
+                    )
                     Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(handle, { handle = it }, label = { Text("Handle") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
+                    OutlinedTextField(
+                        value = handle,
+                        onValueChange = {
+                            handle = it
+                            saveError = null
+                        },
+                        label = { Text("Username (@handle)") },
+                        placeholder = { Text("@username") },
+                        leadingIcon = { Icon(Icons.Rounded.AlternateEmail, contentDescription = null) },
+                        trailingIcon = when {
+                            !handleChanged && cleanHandle.isNotEmpty() -> {
+                                { Icon(Icons.Rounded.CheckCircle, contentDescription = "Current username", tint = g.brand, modifier = Modifier.size(20.dp)) }
+                            }
+                            handleHasError -> {
+                                { Icon(Icons.Rounded.ErrorOutline, contentDescription = "Username unavailable", tint = g.danger, modifier = Modifier.size(20.dp)) }
+                            }
+                            usernameCheckState is UsernameCheckState.Checking -> {
+                                { CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = g.brand) }
+                            }
+                            usernameCheckState is UsernameCheckState.Available -> {
+                                { Icon(Icons.Rounded.CheckCircle, contentDescription = "Username available", tint = g.onlineGreen, modifier = Modifier.size(20.dp)) }
+                            }
+                            else -> null
+                        },
+                        isError = handleHasError,
+                        supportingText = {
+                            val msg = when {
+                                handleFormatError != null -> handleFormatError
+                                usernameCheckState is UsernameCheckState.Invalid -> usernameCheckState.reason
+                                usernameCheckState is UsernameCheckState.Taken -> usernameCheckState.reason
+                                isCheckingHandle -> "Checking availability for @$cleanHandle..."
+                                handleChanged && usernameCheckState is UsernameCheckState.Available ->
+                                    if (usernameCheckState.verifiedRemote) "@${usernameCheckState.username} is available"
+                                    else "@${usernameCheckState.username} is valid (verifying on save)"
+                                cleanHandle.isEmpty() -> "Optional · 3–24 characters (letters, numbers, _)"
+                                else -> "Current handle: @$cleanHandle"
+                            }
+                            val msgColor = when {
+                                handleHasError -> g.danger
+                                handleChanged && usernameCheckState is UsernameCheckState.Available -> g.onlineGreen
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                            Text(
+                                text = msg,
+                                color = msgColor,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.testTag("edit_username_status")
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_handle_input"),
+                        shape = RoundedCornerShape(14.dp)
+                    )
                     Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(bio, { bio = it }, label = { Text("Bio") }, modifier = Modifier.fillMaxWidth(), minLines = 2, shape = RoundedCornerShape(14.dp))
+                    OutlinedTextField(
+                        value = bio,
+                        onValueChange = { bio = it },
+                        label = { Text("Bio") },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        shape = RoundedCornerShape(14.dp)
+                    )
                     Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(statusText, { statusText = it }, label = { Text("Status line") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
+                    OutlinedTextField(
+                        value = statusText,
+                        onValueChange = { statusText = it },
+                        label = { Text("Status line") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    )
                     Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(phone, { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp))
+                    OutlinedTextField(
+                        value = phone,
+                        onValueChange = { phone = it },
+                        label = { Text("Phone") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    if (!saveError.isNullOrBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = saveError.orEmpty(),
+                            color = g.danger,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     Spacer(Modifier.height(16.dp))
                     Button(
                         onClick = {
-                            val initials = name.trim().split(" ").mapNotNull { it.firstOrNull()?.uppercaseChar() }.take(2).joinToString("").ifBlank { "TQ" }
-                            onSave(
-                                mapOf(
-                                    "displayName" to name.trim().take(80).ifBlank { "Talqent User" },
-                                    "handle" to handle.trim().take(60),
-                                    "bio" to bio.trim().take(300),
-                                    "statusText" to statusText.trim().take(120),
-                                    "phone" to phone.trim().take(40),
-                                    "avatarInitials" to initials
+                            if (nameError != null) {
+                                saveError = nameError
+                                return@Button
+                            }
+                            if (handleHasError) {
+                                saveError = handleFormatError
+                                    ?: (usernameCheckState as? UsernameCheckState.Taken)?.reason
+                                    ?: (usernameCheckState as? UsernameCheckState.Invalid)?.reason
+                                return@Button
+                            }
+                            if (onSaveProfileAsync != null) {
+                                saving = true
+                                saveError = null
+                                onSaveProfileAsync(name, handle, bio, statusText, phone) { ok, err ->
+                                    saving = false
+                                    if (ok) {
+                                        onBack()
+                                    } else {
+                                        saveError = err ?: "Could not update profile."
+                                    }
+                                }
+                            } else {
+                                val initials = name.trim().split(" ").mapNotNull { it.firstOrNull()?.uppercaseChar() }.take(2).joinToString("").ifBlank { "TQ" }
+                                onSave(
+                                    mapOf(
+                                        "displayName" to name.trim().take(80).ifBlank { "Talqent User" },
+                                        "handle" to handle.trim().take(60),
+                                        "bio" to bio.trim().take(300),
+                                        "statusText" to statusText.trim().take(120),
+                                        "phone" to phone.trim().take(40),
+                                        "avatarInitials" to initials
+                                    )
                                 )
-                            )
-                            onBack()
+                                onBack()
+                            }
                         },
-                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("save_profile_btn"),
+                        enabled = !saving && nameError == null && !handleHasError && !isCheckingHandle,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("save_profile_btn"),
                         shape = PillShape,
                         colors = ButtonDefaults.buttonColors(containerColor = g.brand, contentColor = g.onBrand)
-                    ) { Text("Save Profile") }
+                    ) {
+                        if (saving) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = g.onBrand
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Saving...")
+                        } else {
+                            Text("Save Profile")
+                        }
+                    }
                 }
             }
         }
@@ -474,8 +665,6 @@ fun QrCodeScreen(profile: UserProfile, onBack: () -> Unit) {
                             }
                         }
                         Spacer(Modifier.height(14.dp))
-                        Text(profile.hashCodeId, style = MonoLabelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.height(14.dp))
                         GlassPill(onClick = { clipboard.setText(AnnotatedString(profile.handle)) }, testTag = "copy_qr_handle_btn") {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = g.brand, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -494,7 +683,7 @@ fun InviteFriendsScreen(profile: UserProfile, onBack: () -> Unit) {
     val context = LocalContext.current
     val g = LocalTalqentGlass.current
     val clipboard = LocalClipboardManager.current
-    val inviteText = "Join me on Talqent! My handle is ${profile.handle} (${profile.hashCodeId})."
+    val inviteText = "Join me on Talqent! Find me by ${profile.handle.ifBlank { profile.displayName }}."
     GlassCanvas {
         Column(modifier = Modifier.fillMaxSize()) {
             GlassSubHeader("Invite Friends", "Share calm conversations", onBack = onBack)
