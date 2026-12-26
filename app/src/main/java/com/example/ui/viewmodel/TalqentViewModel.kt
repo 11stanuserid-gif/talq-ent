@@ -24,7 +24,11 @@ import com.example.data.model.UserProfile
 import com.example.data.remote.ApiResult
 import com.example.data.remote.BackendAppVersion
 import com.example.data.remote.BackendHealth
+import com.example.data.remote.CallConfig
+import com.example.data.remote.CallParticipant
 import com.example.data.remote.FeatureFlags
+import com.example.data.remote.IceConfig
+import com.example.data.remote.IncomingCall
 import com.example.data.remote.LoginApiResult
 import com.example.data.remote.RemoteSearchChat
 import com.example.data.remote.RemoteSearchResponse
@@ -32,6 +36,7 @@ import com.example.data.remote.TalqentApiClient
 import com.example.data.remote.TalqentSocketEvent
 import com.example.data.remote.TalqentWebSocketManager
 import com.example.data.remote.TwoFactorSetup
+import com.example.data.remote.WaitlistEntry
 import com.example.data.repository.TalqentAiRepository
 import com.example.util.BackupCryptoHelper
 import com.example.util.timerLabelToMillis
@@ -131,11 +136,26 @@ object TalqentValidation {
 
 data class ActiveCallSession(
     val callId: String = "",
+    val chatId: String = "",
     val peerName: String = "",
     val mediaType: String = "voice",
     val status: String = "idle",
     val detail: String = "",
-    val error: String? = null
+    val error: String? = null,
+    val muted: Boolean = false,
+    val video: Boolean = false,
+    val handRaised: Boolean = false,
+    val isHost: Boolean = false,
+    val locked: Boolean = false,
+    val waitroom: Boolean = false,
+    val waitingInRoom: Boolean = false,
+    val recordingActive: Boolean = false,
+    val turnAvailable: Boolean = false,
+    val sfuConfigured: Boolean = false,
+    val sfuSessionId: String = "",
+    val acceptedAtMs: Long = 0L,
+    val participants: List<CallParticipant> = emptyList(),
+    val waitlist: List<WaitlistEntry> = emptyList()
 )
 
 sealed class UsernameCheckState {
@@ -227,6 +247,17 @@ class TalqentViewModel(
     private val _activeCallSession = MutableStateFlow(ActiveCallSession())
     val activeCallSession: StateFlow<ActiveCallSession> = _activeCallSession.asStateFlow()
 
+    private val _incomingCall = MutableStateFlow<IncomingCall?>(null)
+    val incomingCall: StateFlow<IncomingCall?> = _incomingCall.asStateFlow()
+
+    private val _callConfig = MutableStateFlow(CallConfig())
+    val callConfig: StateFlow<CallConfig> = _callConfig.asStateFlow()
+
+    private val _iceConfig = MutableStateFlow(IceConfig())
+    val iceConfig: StateFlow<IceConfig> = _iceConfig.asStateFlow()
+
+    private var callHeartbeatJob: Job? = null
+    private var incomingPollJob: Job? = null
     private var usernameCheckJob: Job? = null
     private var liveSearchJob: Job? = null
     private val typingClearJobs = mutableMapOf<String, Job>()
@@ -374,6 +405,23 @@ class TalqentViewModel(
         }
     }
 
+    /** Uploads any previous-session uncaught crash trace (scrubbed of login hash) to POST /api/errors/report. */
+    fun flushPendingCrashReport(report: com.example.util.PendingCrashReport) {
+        viewModelScope.launch {
+            when (
+                val res = apiClient.reportClientError(
+                    message = report.message,
+                    path = report.path,
+                    stack = report.stack,
+                    level = "fatal"
+                )
+            ) {
+                is ApiResult.Ok -> Log.d(TAG, "Uploaded pending crash report to backend.")
+                is ApiResult.Err -> Log.w(TAG, "Crash report upload skipped: ${res.message}")
+            }
+        }
+    }
+
     fun checkBackendHealth() {
         viewModelScope.launch {
             when (val res = apiClient.checkHealth()) {
@@ -438,9 +486,53 @@ class TalqentViewModel(
         syncRemoteMeetings(hash)
         syncRemoteStatuses(hash)
         syncRemoteScheduled(hash)
+        loadCallInfrastructure(hash)
+        pollIncomingCalls(hash)
         syncDeviceAndSecurityState(hash)
         fetchFeatureFlags(hash)
         fetchTwoFactorStatus(hash)
+    }
+
+    /** Loads TURN/SFU availability (`GET /api/call/config`) and ICE servers (`GET /api/ice`). */
+    fun loadCallInfrastructure(hashOverride: String? = null) {
+        val hash = hashOverride ?: _activeHashId.value ?: return
+        viewModelScope.launch {
+            when (val cfg = apiClient.getCallConfig(hash)) {
+                is ApiResult.Ok -> {
+                    _callConfig.value = cfg.value
+                    _activeCallSession.value = _activeCallSession.value.copy(
+                        sfuConfigured = cfg.value.sfuConfigured
+                    )
+                }
+                is ApiResult.Err -> Log.d(TAG, "GET /api/call/config failed: ${cfg.message}")
+            }
+            when (val ice = apiClient.getIceConfig(hash)) {
+                is ApiResult.Ok -> {
+                    _iceConfig.value = ice.value
+                    _activeCallSession.value = _activeCallSession.value.copy(
+                        turnAvailable = ice.value.turnAvailable
+                    )
+                }
+                is ApiResult.Err -> Log.d(TAG, "GET /api/ice failed: ${ice.message}")
+            }
+        }
+    }
+
+    /** Polls `GET /api/call/incoming` in case a WS call invite was missed. */
+    fun pollIncomingCalls(hashOverride: String? = null) {
+        val hash = hashOverride ?: _activeHashId.value ?: return
+        incomingPollJob?.cancel()
+        incomingPollJob = viewModelScope.launch {
+            when (val res = apiClient.getIncomingCalls(hash)) {
+                is ApiResult.Ok -> {
+                    val latest = res.value.firstOrNull()
+                    if (latest != null && _activeCallSession.value.status == "idle") {
+                        _incomingCall.value = latest
+                    }
+                }
+                is ApiResult.Err -> Log.d(TAG, "GET /api/call/incoming skipped: ${res.message}")
+            }
+        }
     }
 
     fun fetchFeatureFlags(hash: String? = _activeHashId.value) {
@@ -807,9 +899,9 @@ class TalqentViewModel(
                                 id = rm.id,
                                 title = rm.title,
                                 hostName = rm.hostName.ifBlank { _snapshot.value?.profile?.displayName ?: "Host" },
-                                scheduleLabel = rm.meetAt.ifBlank { "Scheduled" },
+                                scheduleLabel = rm.meetAt.ifBlank { "Instant meeting" },
                                 code = rm.code,
-                                participantsCount = 1L,
+                                participantsCount = rm.callCount.coerceAtLeast(1).toLong(),
                                 status = rm.status,
                                 notes = ""
                             )
@@ -1491,13 +1583,15 @@ class TalqentViewModel(
                     triggerInAppBanner(event.chatId, event.title, event.text)
                 }
                 is TalqentSocketEvent.CallIncoming -> {
-                    _activeCallSession.value = ActiveCallSession(
+                    val incoming = IncomingCall(
                         callId = event.callId,
-                        peerName = event.fromName,
-                        mediaType = event.mediaType,
-                        status = "incoming",
-                        detail = "Incoming ${event.mediaType} call"
+                        chatId = event.chatId,
+                        from = event.from,
+                        fromName = event.fromName,
+                        at = System.currentTimeMillis(),
+                        video = event.mediaType == "video"
                     )
+                    _incomingCall.value = incoming
                     triggerInAppBanner(
                         event.chatId.ifBlank { "calls" },
                         "Incoming ${event.mediaType} call",
@@ -1506,39 +1600,118 @@ class TalqentViewModel(
                 }
                 is TalqentSocketEvent.CallSignal -> {
                     val current = _activeCallSession.value
-                    if (current.callId == event.callId || current.callId.isBlank()) {
-                        val nextStatus = when (event.signalType) {
-                            "answer", "accepted" -> "signaled"
+                    if (current.callId == event.callId || current.chatId == event.chatId || current.callId.isBlank()) {
+                        val nextAccepted = if (event.kind == "accept" || event.kind == "accepted") {
+                            current.acceptedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                        } else current.acceptedAtMs
+                        val nextStatus = when (event.kind) {
+                            "accept", "accepted" -> "live"
+                            "offer", "answer", "ice" -> if (current.status == "ringing") "signaled" else current.status
                             "ringing" -> "ringing"
-                            "reject", "declined", "busy" -> "error"
                             else -> current.status
                         }
-                        val nextDetail = when (event.signalType) {
-                            "answer", "accepted" -> "Peer accepted (WebRTC media relay needed for live audio/video)"
+                        val nextDetail = when (event.kind) {
+                            "accept", "accepted" -> "Connected · Peer accepted"
+                            "offer", "answer", "ice" -> "WebRTC signal exchanged (${event.kind})"
                             "ringing" -> "Ringing…"
-                            "reject", "declined" -> "Call declined"
-                            "busy" -> "User is busy"
-                            else -> "Signal received: ${event.signalType}"
+                            else -> current.detail
                         }
                         _activeCallSession.value = current.copy(
-                            callId = event.callId,
+                            callId = event.callId.ifBlank { current.callId },
+                            chatId = event.chatId.ifBlank { current.chatId },
                             status = nextStatus,
                             detail = nextDetail,
-                            error = if (nextStatus == "error") nextDetail else null
+                            acceptedAtMs = nextAccepted,
+                            error = null
                         )
                     }
                 }
                 is TalqentSocketEvent.CallEnded -> {
+                    if (_incomingCall.value?.callId == event.callId) {
+                        _incomingCall.value = null
+                    }
                     val current = _activeCallSession.value
-                    if (current.callId == event.callId) {
+                    if (current.callId == event.callId || current.chatId == event.chatId) {
+                        stopCallHeartbeat()
+                        val msg = when (event.kind) {
+                            "busy" -> "User is busy"
+                            "decline" -> "Call declined"
+                            else -> "Call ended"
+                        }
                         _activeCallSession.value = current.copy(
                             status = "ended",
-                            detail = "Call ended (${event.reason})"
+                            detail = msg
                         )
+                    }
+                }
+                is TalqentSocketEvent.GroupCallEvent -> {
+                    val current = _activeCallSession.value
+                    if (current.chatId == event.chatId) {
+                        if (event.kind == "gend") {
+                            stopCallHeartbeat()
+                            _activeCallSession.value = current.copy(
+                                status = "ended",
+                                detail = "Meeting ended by host"
+                            )
+                        } else {
+                            refreshCallParticipants(event.chatId)
+                        }
+                    }
+                    syncRemoteMeetings()
+                }
+                is TalqentSocketEvent.HostControlEvent -> {
+                    val current = _activeCallSession.value
+                    if (current.chatId == event.chatId) {
+                        when (event.kind) {
+                            "mute-request" -> {
+                                _activeCallSession.value = current.copy(muted = true, detail = "Muted by host")
+                                _toastMessage.value = "Host muted your microphone"
+                            }
+                            "unmute-request" -> {
+                                _toastMessage.value = "Host asked you to unmute"
+                            }
+                            "kicked", "banned" -> {
+                                stopCallHeartbeat()
+                                _activeCallSession.value = current.copy(
+                                    status = "ended",
+                                    detail = if (event.kind == "banned") "Removed & banned by host" else "Removed by host"
+                                )
+                                _toastMessage.value = if (event.kind == "banned") "Banned from meeting" else "Removed from meeting"
+                            }
+                        }
+                    }
+                }
+                is TalqentSocketEvent.WaitlistRequest -> {
+                    val current = _activeCallSession.value
+                    if (current.chatId == event.chatId) {
+                        refreshWaitlist(event.chatId)
+                        _toastMessage.value = "${event.fromName} is waiting to join"
+                    }
+                }
+                is TalqentSocketEvent.WaitlistAdmitted -> {
+                    val current = _activeCallSession.value
+                    if (current.chatId == event.chatId && current.waitingInRoom) {
+                        _toastMessage.value = "Admitted! Joining meeting…"
+                        joinMeetingRoom(event.chatId, isCode = false)
+                    }
+                }
+                is TalqentSocketEvent.JoinRequestEvent -> {
+                    syncJoinRequests(event.chatId)
+                    _toastMessage.value = "${event.fromName} requested to join"
+                }
+                is TalqentSocketEvent.RecordingStateChanged -> {
+                    val current = _activeCallSession.value
+                    if (current.chatId == event.chatId) {
+                        val active = event.kind == "started"
+                        _activeCallSession.value = current.copy(recordingActive = active)
+                        _toastMessage.value = if (active) "Recording started (metadata notice)" else "Recording stopped"
                     }
                 }
                 is TalqentSocketEvent.MeetingUpdated -> {
                     syncRemoteMeetings()
+                    if (event.kind == "cancelled") {
+                        _toastMessage.value = "Meeting cancelled: ${event.title}"
+                    }
                 }
                 is TalqentSocketEvent.Message -> {
                     val myCode = _remoteAgentCode.value.orEmpty()
@@ -2568,13 +2741,33 @@ class TalqentViewModel(
     fun startOutgoingCall(peerName: String, mediaType: String) {
         val cleanPeer = peerName.trim().ifBlank { "Contact" }
         val normalizedMedia = if (mediaType.equals("video", ignoreCase = true)) "video" else "voice"
-        logCall(cleanPeer, normalizedMedia, "outgoing", "Calling…")
+        val isVideo = normalizedMedia == "video"
+        if (!_featureFlags.value.calls) {
+            _activeCallSession.value = ActiveCallSession(
+                peerName = cleanPeer,
+                mediaType = normalizedMedia,
+                status = "error",
+                detail = "Calls are temporarily disabled on the server.",
+                error = "Calls disabled"
+            )
+            _toastMessage.value = "Calls are temporarily unavailable."
+            return
+        }
+        val existingConv = _snapshot.value?.conversations?.firstOrNull {
+            it.title.equals(cleanPeer, ignoreCase = true) || it.id == cleanPeer
+        }
+        val initialChatId = existingConv?.id.orEmpty()
+
         _activeCallSession.value = ActiveCallSession(
             callId = "",
+            chatId = initialChatId,
             peerName = cleanPeer,
             mediaType = normalizedMedia,
             status = "starting",
-            detail = "Contacting call server…"
+            detail = "Calling via chat.coinivo.bond…",
+            video = isVideo,
+            turnAvailable = _iceConfig.value.turnAvailable,
+            sfuConfigured = _callConfig.value.sfuConfigured
         )
         val hash = _activeHashId.value
         if (hash.isNullOrBlank()) {
@@ -2585,35 +2778,68 @@ class TalqentViewModel(
             )
             return
         }
-        val matchingChatId = _snapshot.value?.conversations?.firstOrNull {
-            it.title.equals(cleanPeer, ignoreCase = true) || it.id == cleanPeer
-        }?.id ?: cleanPeer
         viewModelScope.launch {
-            val apiMedia = if (normalizedMedia == "video") "video" else "audio"
-            when (val res = apiClient.startCallRemote(hash, matchingChatId, apiMedia)) {
-                is ApiResult.Ok -> {
-                    val callId = res.value.optString("callId")
-                        .ifBlank { res.value.optString("id") }
-                        .ifBlank { res.value.optJSONObject("call")?.optString("id").orEmpty() }
-                    _activeCallSession.value = ActiveCallSession(
-                        callId = callId,
-                        peerName = cleanPeer,
-                        mediaType = normalizedMedia,
-                        status = "ringing",
-                        detail = "Call signaled · Waiting for peer (WebRTC/TURN media relay needed for live stream)"
-                    )
-                    if (callId.isNotBlank()) {
-                        wsManager.sendCallSignal(callId, "invite")
+            loadCallInfrastructure(hash)
+            // Resolve a real server chatId if calling a peer by @username with no existing DM thread.
+            var resolvedChatId = initialChatId
+            if (resolvedChatId.isBlank()) {
+                when (val connected = apiClient.connectDirect(hash, cleanPeer)) {
+                    is ApiResult.Ok -> {
+                        resolvedChatId = connected.value.optJSONObject("chat")?.optString("id")
+                            ?: connected.value.optString("chatId").orEmpty()
+                        if (resolvedChatId.isNotBlank()) {
+                            _activeCallSession.value = _activeCallSession.value.copy(chatId = resolvedChatId)
+                            syncRemoteChats(hash)
+                        }
+                    }
+                    is ApiResult.Err -> {
+                        _activeCallSession.value = _activeCallSession.value.copy(
+                            status = "error",
+                            detail = "Could not open chat with $cleanPeer: ${connected.message}",
+                            error = connected.message
+                        )
+                        return@launch
                     }
                 }
+            }
+            if (resolvedChatId.isBlank()) {
+                _activeCallSession.value = _activeCallSession.value.copy(
+                    status = "error",
+                    detail = "No chat found for $cleanPeer. Start a chat via @username first.",
+                    error = "Missing chatId"
+                )
+                return@launch
+            }
+            when (val res = apiClient.inviteCall(hash, resolvedChatId, isVideo)) {
+                is ApiResult.Ok -> {
+                    if (res.value.busy) {
+                        _activeCallSession.value = _activeCallSession.value.copy(
+                            status = "ended",
+                            detail = "User is busy",
+                            error = "Busy"
+                        )
+                        apiClient.logCallResult(hash, res.value.callId, resolvedChatId, normalizedMedia, "busy", 0)
+                        logCall(cleanPeer, normalizedMedia, "outgoing", "Busy")
+                        return@launch
+                    }
+                    val callId = res.value.callId
+                    _activeCallSession.value = _activeCallSession.value.copy(
+                        callId = callId,
+                        status = "ringing",
+                        detail = if (_iceConfig.value.turnAvailable) {
+                            "Ringing · TURN relay ready"
+                        } else {
+                            "Ringing · STUN only"
+                        }
+                    )
+                    wsManager.connectChat(hash, resolvedChatId)
+                    startCallHeartbeat(hash, resolvedChatId, callId)
+                }
                 is ApiResult.Err -> {
-                    Log.w(TAG, "POST /api/calls/start failed: ${res.message}")
-                    _activeCallSession.value = ActiveCallSession(
-                        callId = "",
-                        peerName = cleanPeer,
-                        mediaType = normalizedMedia,
+                    Log.w(TAG, "POST /api/call/invite failed: ${res.message}")
+                    _activeCallSession.value = _activeCallSession.value.copy(
                         status = "error",
-                        detail = "Server couldn't start call: ${res.message}",
+                        detail = res.message,
                         error = res.message
                     )
                 }
@@ -2621,29 +2847,388 @@ class TalqentViewModel(
         }
     }
 
-    fun sendCallSignal(signalType: String) {
-        val current = _activeCallSession.value
-        val hash = _activeHashId.value
-        if (current.callId.isBlank() || hash.isNullOrBlank()) return
-        val payload = org.json.JSONObject().put("type", signalType)
-        wsManager.sendCallSignal(current.callId, signalType, payload)
+    fun acceptIncomingCall(onAccepted: (peerName: String, mediaType: String) -> Unit = { _, _ -> }) {
+        val inc = _incomingCall.value ?: return
+        val hash = _activeHashId.value ?: return
+        _incomingCall.value = null
+        val mediaType = if (inc.video) "video" else "voice"
+        _activeCallSession.value = ActiveCallSession(
+            callId = inc.callId,
+            chatId = inc.chatId,
+            peerName = inc.fromName,
+            mediaType = mediaType,
+            status = "live",
+            detail = "Accepted · Signaling live",
+            video = inc.video,
+            acceptedAtMs = System.currentTimeMillis(),
+            turnAvailable = _iceConfig.value.turnAvailable,
+            sfuConfigured = _callConfig.value.sfuConfigured
+        )
         viewModelScope.launch {
-            apiClient.sendCallSignalRemote(hash, current.callId, payload)
+            loadCallInfrastructure(hash)
+            wsManager.connectChat(hash, inc.chatId)
+            apiClient.sendCallSignal(hash, inc.chatId, inc.callId, "accept")
+            startCallHeartbeat(hash, inc.chatId, inc.callId)
+        }
+        onAccepted(inc.fromName, mediaType)
+    }
+
+    fun declineIncomingCall() {
+        val inc = _incomingCall.value ?: return
+        val hash = _activeHashId.value
+        _incomingCall.value = null
+        if (!hash.isNullOrBlank()) {
+            viewModelScope.launch {
+                apiClient.sendCallSignal(hash, inc.chatId, inc.callId, "decline")
+                apiClient.logCallResult(
+                    hash = hash,
+                    callId = inc.callId,
+                    chatId = inc.chatId,
+                    kind = if (inc.video) "video" else "voice",
+                    result = "declined",
+                    durSeconds = 0
+                )
+            }
+        }
+    }
+
+    fun toggleCallMute(muted: Boolean) {
+        val current = _activeCallSession.value
+        _activeCallSession.value = current.copy(muted = muted)
+        val hash = _activeHashId.value ?: return
+        if (current.chatId.isBlank()) return
+        val data = org.json.JSONObject().put("muted", muted)
+        wsManager.sendCallSignal(current.chatId, current.callId, "mute", data)
+        viewModelScope.launch {
+            apiClient.sendCallSignal(hash, current.chatId, current.callId, "mute", data)
+        }
+    }
+
+    fun toggleCallVideo(videoOn: Boolean) {
+        val current = _activeCallSession.value
+        _activeCallSession.value = current.copy(video = videoOn)
+        val hash = _activeHashId.value ?: return
+        if (current.chatId.isBlank()) return
+        val data = org.json.JSONObject().put("video", videoOn)
+        wsManager.sendCallSignal(current.chatId, current.callId, "video", data)
+        viewModelScope.launch {
+            apiClient.sendCallSignal(hash, current.chatId, current.callId, "video", data)
+        }
+    }
+
+    fun toggleCallHand(raised: Boolean) {
+        val current = _activeCallSession.value
+        _activeCallSession.value = current.copy(handRaised = raised)
+        val hash = _activeHashId.value ?: return
+        if (current.chatId.isBlank()) return
+        val data = org.json.JSONObject().put("hand", raised)
+        wsManager.sendCallSignal(current.chatId, current.callId, "hand", data)
+        viewModelScope.launch {
+            apiClient.sendCallSignal(hash, current.chatId, current.callId, "hand", data)
         }
     }
 
     fun endActiveCall(duration: String) {
         val current = _activeCallSession.value
         val hash = _activeHashId.value
-        if (current.callId.isNotBlank()) {
-            val hangup = org.json.JSONObject().put("type", "hangup").put("duration", duration)
-            wsManager.sendCallSignal(current.callId, "hangup", hangup)
-            if (!hash.isNullOrBlank()) {
-                viewModelScope.launch { apiClient.sendCallSignalRemote(hash, current.callId, hangup) }
+        stopCallHeartbeat()
+        val wasAccepted = current.acceptedAtMs > 0L
+        val durSec = if (wasAccepted) ((System.currentTimeMillis() - current.acceptedAtMs) / 1000L).toInt().coerceAtLeast(1) else 0
+        val resultKind = if (wasAccepted) "done" else "cancelled"
+
+        if (!hash.isNullOrBlank() && current.chatId.isNotBlank()) {
+            val endData = org.json.JSONObject().put("duration", duration)
+            wsManager.sendCallSignal(current.chatId, current.callId, "end", endData)
+            viewModelScope.launch {
+                if (current.sfuSessionId.isNotBlank()) {
+                    apiClient.closeSfuSession(hash, current.sfuSessionId)
+                }
+                apiClient.sendCallSignal(hash, current.chatId, current.callId, "end", endData)
+                apiClient.logCallResult(
+                    hash = hash,
+                    callId = current.callId,
+                    chatId = current.chatId,
+                    kind = current.mediaType,
+                    result = resultKind,
+                    durSeconds = durSec
+                )
+                syncRemoteCallHistory(hash)
+            }
+        }
+        if (current.peerName.isNotBlank()) {
+            logCall(
+                peerName = current.peerName,
+                mediaType = current.mediaType,
+                direction = "outgoing",
+                duration = if (wasAccepted) duration else "Cancelled"
+            )
+        }
+        _activeCallSession.value = ActiveCallSession()
+        _toastMessage.value = if (wasAccepted) "Call ended · $duration" else "Call cancelled"
+    }
+
+    /** Joins a meeting via `POST /api/meeting/join` + opens SFU session + starts heartbeat. */
+    fun joinMeetingRoom(
+        idOrCode: String,
+        isCode: Boolean,
+        onResult: ((ok: Boolean, roomTitle: String, error: String?) -> Unit)? = null
+    ) {
+        val clean = idOrCode.trim()
+        if (!_featureFlags.value.meetings) {
+            _toastMessage.value = "Meetings are temporarily unavailable."
+            onResult?.invoke(false, clean, "Meetings are temporarily disabled on the server.")
+            return
+        }
+        val hash = _activeHashId.value
+        if (clean.isEmpty() || hash.isNullOrBlank()) {
+            onResult?.invoke(false, clean, "Sign in required to join meetings.")
+            return
+        }
+        viewModelScope.launch {
+            loadCallInfrastructure(hash)
+            val res = apiClient.joinMeeting(
+                hash = hash,
+                chatId = if (!isCode) clean else null,
+                code = if (isCode) clean else null,
+                muted = false,
+                video = true
+            )
+            when (res) {
+                is ApiResult.Ok -> {
+                    val jr = res.value
+                    if (!jr.ok) {
+                        val err = when {
+                            jr.locked -> "This meeting is locked by the host."
+                            jr.gone -> "This meeting has ended or been cancelled."
+                            else -> jr.errorMessage ?: "Could not join meeting."
+                        }
+                        _toastMessage.value = err
+                        onResult?.invoke(false, clean, err)
+                        return@launch
+                    }
+                    val detail = jr.meeting
+                    val chatId = detail?.id?.ifBlank { clean } ?: clean
+                    val roomTitle = detail?.title?.ifBlank { "Meeting" } ?: "Meeting"
+                    if (jr.requested) {
+                        _toastMessage.value = "Join request sent for host approval."
+                        onResult?.invoke(false, roomTitle, "Waiting for host approval.")
+                        return@launch
+                    }
+                    _activeCallSession.value = ActiveCallSession(
+                        chatId = chatId,
+                        peerName = roomTitle,
+                        mediaType = "group",
+                        status = if (jr.waiting) "waiting" else "live",
+                        detail = if (jr.waiting) "In waiting room — host will admit you" else "Joined meeting",
+                        isHost = detail?.isHost ?: false,
+                        locked = detail?.locked ?: false,
+                        waitroom = detail?.waitroom ?: false,
+                        waitingInRoom = jr.waiting,
+                        turnAvailable = _iceConfig.value.turnAvailable,
+                        sfuConfigured = _callConfig.value.sfuConfigured,
+                        acceptedAtMs = if (jr.waiting) 0L else System.currentTimeMillis(),
+                        participants = jr.participants
+                    )
+                    wsManager.connectChat(hash, chatId)
+                    if (!jr.waiting) {
+                        when (val sfu = apiClient.createSfuSession(hash, chatId)) {
+                            is ApiResult.Ok -> {
+                                _activeCallSession.value = _activeCallSession.value.copy(
+                                    sfuSessionId = sfu.value,
+                                    detail = "SFU session ready (${jr.count.coerceAtLeast(1)} in room)"
+                                )
+                            }
+                            is ApiResult.Err -> {
+                                _activeCallSession.value = _activeCallSession.value.copy(
+                                    detail = "Joined room · SFU unavailable (${sfu.message})"
+                                )
+                            }
+                        }
+                        startCallHeartbeat(hash, chatId, "")
+                        if (detail?.isHost == true) refreshWaitlist(chatId)
+                    }
+                    onResult?.invoke(true, roomTitle, null)
+                }
+                is ApiResult.Err -> {
+                    _toastMessage.value = res.message
+                    onResult?.invoke(false, clean, res.message)
+                }
+            }
+        }
+    }
+
+    fun leaveMeetingRoom() {
+        val current = _activeCallSession.value
+        val hash = _activeHashId.value
+        stopCallHeartbeat()
+        if (!hash.isNullOrBlank() && current.chatId.isNotBlank()) {
+            viewModelScope.launch {
+                if (current.sfuSessionId.isNotBlank()) apiClient.closeSfuSession(hash, current.sfuSessionId)
+                apiClient.leaveMeeting(hash, current.chatId)
+                syncRemoteMeetings(hash)
             }
         }
         _activeCallSession.value = ActiveCallSession()
-        _toastMessage.value = "Call ended · $duration"
+    }
+
+    fun endMeetingForAll() {
+        val current = _activeCallSession.value
+        val hash = _activeHashId.value
+        stopCallHeartbeat()
+        if (!hash.isNullOrBlank() && current.chatId.isNotBlank()) {
+            viewModelScope.launch {
+                if (current.sfuSessionId.isNotBlank()) apiClient.closeSfuSession(hash, current.sfuSessionId)
+                when (val res = apiClient.endMeeting(hash, current.chatId)) {
+                    is ApiResult.Ok -> _toastMessage.value = "Meeting ended for everyone"
+                    is ApiResult.Err -> _toastMessage.value = res.message
+                }
+                syncRemoteMeetings(hash)
+            }
+        }
+        _activeCallSession.value = ActiveCallSession()
+    }
+
+    fun sendHostControl(action: String, targetCode: String? = null, flag: Boolean? = null) {
+        val current = _activeCallSession.value
+        val hash = _activeHashId.value ?: return
+        if (current.chatId.isBlank()) return
+        viewModelScope.launch {
+            when (val res = apiClient.sendMeetingControl(hash, current.chatId, action, targetCode, flag)) {
+                is ApiResult.Ok -> {
+                    when (action) {
+                        "lock" -> _activeCallSession.value = _activeCallSession.value.copy(locked = true)
+                        "unlock" -> _activeCallSession.value = _activeCallSession.value.copy(locked = false)
+                        "waitroom" -> _activeCallSession.value = _activeCallSession.value.copy(waitroom = flag == true)
+                    }
+                    _toastMessage.value = "Action applied: $action"
+                    refreshCallParticipants(current.chatId)
+                }
+                is ApiResult.Err -> _toastMessage.value = res.message
+            }
+        }
+    }
+
+    fun decideWaitlist(targetCode: String, admit: Boolean) {
+        val current = _activeCallSession.value
+        val hash = _activeHashId.value ?: return
+        if (current.chatId.isBlank()) return
+        viewModelScope.launch {
+            when (val res = apiClient.decideWaitlist(hash, current.chatId, targetCode, admit)) {
+                is ApiResult.Ok -> {
+                    _toastMessage.value = if (admit) "Admitted participant" else "Rejected request"
+                    refreshWaitlist(current.chatId)
+                }
+                is ApiResult.Err -> _toastMessage.value = res.message
+            }
+        }
+    }
+
+    fun toggleRecordingMetadata(start: Boolean) {
+        val current = _activeCallSession.value
+        val hash = _activeHashId.value ?: return
+        if (current.chatId.isBlank()) return
+        viewModelScope.launch {
+            when (val res = apiClient.toggleMeetingRecording(hash, current.chatId, start)) {
+                is ApiResult.Ok -> {
+                    _activeCallSession.value = _activeCallSession.value.copy(recordingActive = start)
+                    _toastMessage.value = if (start) {
+                        "Recording notice sent (metadata only)"
+                    } else {
+                        "Recording notice stopped"
+                    }
+                }
+                is ApiResult.Err -> _toastMessage.value = res.message
+            }
+        }
+    }
+
+    private fun refreshCallParticipants(chatId: String) {
+        val hash = _activeHashId.value ?: return
+        viewModelScope.launch {
+            when (val res = apiClient.getCallParticipants(hash, chatId)) {
+                is ApiResult.Ok -> {
+                    val p = res.value
+                    _activeCallSession.value = _activeCallSession.value.copy(
+                        locked = p.locked,
+                        waitroom = p.waitroom,
+                        participants = p.participants
+                    )
+                }
+                is ApiResult.Err -> Unit
+            }
+        }
+    }
+
+    private fun refreshWaitlist(chatId: String) {
+        val hash = _activeHashId.value ?: return
+        viewModelScope.launch {
+            when (val res = apiClient.getWaitlist(hash, chatId)) {
+                is ApiResult.Ok -> {
+                    _activeCallSession.value = _activeCallSession.value.copy(waitlist = res.value)
+                }
+                is ApiResult.Err -> Unit
+            }
+        }
+    }
+
+    private fun startCallHeartbeat(hash: String, chatId: String, callId: String) {
+        callHeartbeatJob?.cancel()
+        callHeartbeatJob = viewModelScope.launch {
+            while (true) {
+                val cur = _activeCallSession.value
+                if (cur.status == "idle" || cur.status == "ended" || cur.status == "error") break
+                when (val hb = apiClient.sendCallHeartbeat(hash, chatId, cur.muted, cur.video, cur.handRaised)) {
+                    is ApiResult.Ok -> {
+                        _activeCallSession.value = _activeCallSession.value.copy(
+                            locked = hb.value.locked,
+                            waitroom = hb.value.waitroom,
+                            participants = hb.value.participants
+                        )
+                    }
+                    is ApiResult.Err -> Log.d(TAG, "Heartbeat skipped: ${hb.message}")
+                }
+                if (callId.isNotBlank() && cur.status == "ringing") {
+                    when (val st = apiClient.getCallState(hash, callId)) {
+                        is ApiResult.Ok -> {
+                            when {
+                                st.value.ended -> {
+                                    _activeCallSession.value = _activeCallSession.value.copy(
+                                        status = "ended",
+                                        detail = "Call ended"
+                                    )
+                                    break
+                                }
+                                st.value.accepted -> {
+                                    _activeCallSession.value = _activeCallSession.value.copy(
+                                        status = "live",
+                                        detail = "Connected · Peer accepted",
+                                        acceptedAtMs = System.currentTimeMillis()
+                                    )
+                                }
+                            }
+                        }
+                        is ApiResult.Err -> Unit
+                    }
+                }
+                if (cur.waitingInRoom) {
+                    when (val ws = apiClient.getWaitingStatus(hash, chatId)) {
+                        is ApiResult.Ok -> {
+                            if (ws.value.second) {
+                                joinMeetingRoom(chatId, isCode = false)
+                                break
+                            }
+                        }
+                        is ApiResult.Err -> Unit
+                    }
+                }
+                delay(15_000L)
+            }
+        }
+    }
+
+    private fun stopCallHeartbeat() {
+        callHeartbeatJob?.cancel()
+        callHeartbeatJob = null
     }
 
     fun createMeeting(title: String, scheduleLabel: String, notes: String) {
@@ -2661,28 +3246,30 @@ class TalqentViewModel(
             onDone(false, null, "Enter a meeting title.")
             return
         }
-        val meetAt = scheduleLabel.ifBlank { "Today · 6:00 PM" }
         val hash = _activeHashId.value
         if (hash.isNullOrBlank()) {
             onDone(false, null, "Sign in required to create a meeting.")
             return
         }
+        val trimmedSchedule = scheduleLabel.trim()
+        val meetAtEpochMs: Long? = when {
+            trimmedSchedule.isEmpty() || trimmedSchedule.equals("now", ignoreCase = true) || trimmedSchedule.equals("instant", ignoreCase = true) -> null
+            else -> trimmedSchedule.toLongOrNull() ?: (System.currentTimeMillis() + 3_600_000L)
+        }
         viewModelScope.launch {
-            when (val res = apiClient.createMeeting(hash, cleanTitle, meetAt)) {
+            when (val res = apiClient.createMeeting(hash, cleanTitle, meetAtEpochMs)) {
                 is ApiResult.Ok -> {
-                    val obj = res.value.optJSONObject("meeting") ?: res.value
+                    val obj = res.value.optJSONObject("chat") ?: res.value.optJSONObject("meeting") ?: res.value
                     val remoteId = obj.optString("id").ifBlank { LocalTalqentStore.newId("mtg") }
-                    val remoteCode = obj.optString("code")
-                        .ifBlank { "tq-" + (100..999).random() + "-" + (100..999).random() }
-                    val status = obj.optString("status", "upcoming")
+                    val remoteCode = obj.optString("code").ifBlank { remoteId }
                     val item = Meeting(
                         id = remoteId,
                         title = obj.optString("title", cleanTitle).ifBlank { cleanTitle },
                         hostName = _snapshot.value?.profile?.displayName ?: "You",
-                        scheduleLabel = obj.optString("meetAt", meetAt).ifBlank { meetAt },
+                        scheduleLabel = trimmedSchedule.ifBlank { "Instant meeting" },
                         code = remoteCode,
                         participantsCount = 1L,
-                        status = status,
+                        status = if (meetAtEpochMs == null) "live" else "upcoming",
                         notes = notes
                     )
                     mutate(toast = "Meeting created") { snap ->

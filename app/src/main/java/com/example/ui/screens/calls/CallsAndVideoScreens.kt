@@ -479,7 +479,7 @@ fun CallsScreen(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                     )
                                 }
-                                items(todayCalls, key = { "today_${it.id}" }) { call ->
+                                items(todayCalls.distinctBy { it.id }, key = { "today_${it.id}" }) { call ->
                                     CallHistoryRow(call = call, query = trimmedQuery, onStartCall = onStartCall)
                                     if (call.id != todayCalls.last().id) GlassDivider()
                                 }
@@ -494,7 +494,7 @@ fun CallsScreen(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                     )
                                 }
-                                items(earlierCalls, key = { "earlier_${it.id}" }) { call ->
+                                items(earlierCalls.distinctBy { it.id }, key = { "earlier_${it.id}" }) { call ->
                                     CallHistoryRow(call = call, query = trimmedQuery, onStartCall = onStartCall)
                                     if (call.id != earlierCalls.last().id) GlassDivider()
                                 }
@@ -509,7 +509,7 @@ fun CallsScreen(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                     )
                                 }
-                                items(remoteDirectoryPeers, key = { "dir_${it.code}_${it.username}" }) { agent ->
+                                items(remoteDirectoryPeers.distinctBy { "${it.code}_${it.username}" }, key = { "dir_${it.code}_${it.username}" }) { agent ->
                                     val label = agent.name.ifBlank { "@${TalqentValidation.normalizeUsername(agent.username)}" }
                                     val handleSub = agent.username.takeIf { it.isNotBlank() }?.let { "@${TalqentValidation.normalizeUsername(it)}" }.orEmpty()
                                     Row(
@@ -635,20 +635,23 @@ fun ActiveCallScreen(
     peerName: String,
     mediaType: String,
     callSession: ActiveCallSession = ActiveCallSession(),
+    onToggleMute: (Boolean) -> Unit = {},
+    onToggleVideo: (Boolean) -> Unit = {},
     onEndCall: (String) -> Unit
 ) {
     val g = LocalTalqentGlass.current
-    var muted by remember { mutableStateOf(false) }
+    var muted by remember(callSession.muted) { mutableStateOf(callSession.muted) }
     var speaker by remember { mutableStateOf(mediaType == "video") }
-    var videoOn by remember { mutableStateOf(mediaType == "video") }
+    var videoOn by remember(callSession.video) { mutableStateOf(callSession.video || mediaType == "video") }
     var seconds by remember { mutableIntStateOf(0) }
 
-    val statusText = when {
-        callSession.status == "error" -> callSession.detail.ifBlank { "Unable to reach call server" }
-        callSession.status == "starting" -> "Contacting call server…"
-        callSession.status == "ringing" -> "Ringing…"
-        callSession.status == "signaled" -> "Signaled · Peer accepted"
-        callSession.status == "ended" -> "Call ended"
+    val statusText = when (callSession.status) {
+        "error" -> callSession.detail.ifBlank { "Unable to reach call server" }
+        "starting" -> "Contacting call server…"
+        "ringing" -> if (callSession.turnAvailable) "Ringing · TURN ready" else "Ringing · STUN"
+        "signaled" -> callSession.detail.ifBlank { "Signaling live" }
+        "live" -> "Connected"
+        "ended" -> callSession.detail.ifBlank { "Call ended" }
         else -> if (videoOn) "Video call" else "Voice call"
     }
 
@@ -681,16 +684,19 @@ fun ActiveCallScreen(
                 Text(peerName, style = MaterialTheme.typography.headlineLarge)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = if (callSession.status == "ringing" || callSession.status == "signaled") "$statusText · $durationText" else statusText,
+                    text = if (callSession.status == "ringing" || callSession.status == "live" || callSession.status == "signaled") "$statusText · $durationText" else statusText,
                     style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                     color = if (callSession.status == "error") g.danger else MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (callSession.status == "ringing" || callSession.status == "signaled") {
+                if (callSession.turnAvailable || callSession.sfuConfigured) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Signaling live via chat.coinivo.bond · WebRTC/TURN relay needed for live audio/video",
+                        text = buildList {
+                            if (callSession.turnAvailable) add("TURN active")
+                            if (callSession.sfuConfigured) add("SFU ready")
+                        }.joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = g.onlineGreen
                     )
                 }
             }
@@ -702,14 +708,28 @@ fun ActiveCallScreen(
                     .background((if (callSession.status == "error") g.danger else g.brand).copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
-                TalqentAvatar(peerName.take(2), if (callSession.status == "error") "terracotta" else "teal", 128.dp, online = callSession.status == "ringing" || callSession.status == "signaled", frameStyle = "obsidian_ring")
+                TalqentAvatar(
+                    peerName.take(2),
+                    if (callSession.status == "error") "terracotta" else "teal",
+                    128.dp,
+                    online = callSession.status == "ringing" || callSession.status == "live" || callSession.status == "signaled",
+                    frameStyle = "obsidian_ring"
+                )
             }
 
             GlassPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = 32.dp, contentPadding = PaddingValues(16.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    CallControlOrb(if (muted) Icons.Rounded.MicOff else Icons.Rounded.Mic, "Mute", active = muted) { muted = !muted }
+                    CallControlOrb(if (muted) Icons.Rounded.MicOff else Icons.Rounded.Mic, "Mute", active = muted) {
+                        val next = !muted
+                        muted = next
+                        onToggleMute(next)
+                    }
                     CallControlOrb(Icons.Rounded.VolumeUp, "Speaker", active = speaker) { speaker = !speaker }
-                    CallControlOrb(if (videoOn) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff, "Video", active = videoOn) { videoOn = !videoOn }
+                    CallControlOrb(if (videoOn) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff, "Video", active = videoOn) {
+                        val next = !videoOn
+                        videoOn = next
+                        onToggleVideo(next)
+                    }
                 }
                 Spacer(Modifier.height(16.dp))
                 Button(
@@ -838,19 +858,38 @@ fun DialpadScreen(onCallNumber: (String, String) -> Unit, onBack: () -> Unit) {
 fun GroupCallScreen(
     roomTitle: String,
     localDisplayName: String = "You",
+    callSession: ActiveCallSession = ActiveCallSession(),
+    onToggleMute: (Boolean) -> Unit = {},
+    onToggleHand: (Boolean) -> Unit = {},
+    onHostControl: (action: String, code: String?, flag: Boolean?) -> Unit = { _, _, _ -> },
+    onDecideWaitlist: (code: String, admit: Boolean) -> Unit = { _, _ -> },
+    onToggleRecording: (Boolean) -> Unit = {},
+    onEndForAll: () -> Unit = {},
     onLeave: () -> Unit
 ) {
     val g = LocalTalqentGlass.current
-    var muted by remember { mutableStateOf(false) }
-    var handRaised by remember { mutableStateOf(false) }
+    val muted = callSession.muted
+    val handRaised = callSession.handRaised
     val localInit = localDisplayName.split(" ")
         .mapNotNull { it.firstOrNull()?.uppercaseChar() }
         .take(2)
         .joinToString("")
         .ifBlank { "YO" }
-    val members = listOf(
-        Triple(localDisplayName.ifBlank { "You" }, localInit, "teal")
-    )
+    val remoteParticipants = callSession.participants
+    val displayMembers = remember(remoteParticipants, localDisplayName, localInit) {
+        if (remoteParticipants.isNotEmpty()) {
+            remoteParticipants.map { Triple(it.name, it.name.take(2).uppercase(), if (it.isHost) "teal" else "slate") }
+        } else {
+            listOf(Triple(localDisplayName.ifBlank { "You" }, localInit, "teal"))
+        }
+    }
+    val subStatus = when {
+        callSession.waitingInRoom -> "Waiting for host to admit you…"
+        callSession.status == "ended" -> callSession.detail.ifBlank { "Meeting ended" }
+        callSession.sfuSessionId.isNotBlank() -> "${displayMembers.size} connected · SFU live"
+        callSession.turnAvailable -> "${displayMembers.size} in room · TURN ready"
+        else -> callSession.detail.ifBlank { "${displayMembers.size} in room" }
+    }
     GlassCanvas {
         Column(
             modifier = Modifier
@@ -860,18 +899,52 @@ fun GroupCallScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text(roomTitle, style = MaterialTheme.typography.headlineSmall)
-                    Text("${members.size} in lobby · Live media requires WebRTC relay", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(roomTitle, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(subStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (callSession.recordingActive) {
+                        GlassPill { Text("REC notice", style = MaterialTheme.typography.labelSmall, color = g.danger) }
+                    } else if (handRaised) {
+                        GlassPill { Text("Hand Raised", style = MaterialTheme.typography.labelSmall, color = g.warning) }
+                    }
                 }
-                if (handRaised) {
-                    GlassPill { Text("Hand Raised", style = MaterialTheme.typography.labelSmall, color = g.warning) }
+                if (callSession.isHost && callSession.waitlist.isNotEmpty()) {
+                    GlassPanel(contentPadding = PaddingValues(12.dp)) {
+                        Text("Waiting room (${callSession.waitlist.size})", style = MaterialTheme.typography.labelMedium, color = g.brand)
+                        Spacer(Modifier.height(6.dp))
+                        callSession.waitlist.forEach { guest ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(guest.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { onDecideWaitlist(guest.code, false) }) {
+                                    Text("Reject", color = g.danger)
+                                }
+                                Button(
+                                    onClick = { onDecideWaitlist(guest.code, true) },
+                                    shape = PillShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = g.brand, contentColor = g.onBrand),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Admit", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                members.chunked(2).forEach { pair ->
+                displayMembers.take(6).chunked(2).forEach { pair ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         pair.forEach { (name, init, tone) ->
                             GlassPanel(
@@ -893,20 +966,43 @@ fun GroupCallScreen(
                 }
             }
 
-            GlassPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = 30.dp) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    CallControlOrb(if (muted) Icons.Rounded.MicOff else Icons.Rounded.Mic, "Mute", muted) { muted = !muted }
-                    CallControlOrb(Icons.Rounded.PanTool, "Raise", handRaised) { handRaised = !handRaised }
-                    Surface(
-                        onClick = onLeave,
-                        shape = CircleShape,
-                        color = g.danger,
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (callSession.isHost) {
+                    Row(
                         modifier = Modifier
-                            .size(58.dp)
-                            .testTag("leave_group_call_btn")
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.CallEnd, contentDescription = "Leave", tint = g.onBrand)
+                        GlassPill(onClick = { onHostControl(if (callSession.locked) "unlock" else "lock", null, null) }) {
+                            Text(if (callSession.locked) "Unlock" else "Lock", style = MaterialTheme.typography.labelMedium)
+                        }
+                        GlassPill(onClick = { onHostControl("mute-all", null, null) }) {
+                            Text("Mute all", style = MaterialTheme.typography.labelMedium)
+                        }
+                        GlassPill(onClick = { onToggleRecording(!callSession.recordingActive) }) {
+                            Text(if (callSession.recordingActive) "Stop notice" else "REC notice", style = MaterialTheme.typography.labelMedium)
+                        }
+                        GlassPill(onClick = onEndForAll) {
+                            Text("End all", style = MaterialTheme.typography.labelMedium, color = g.danger)
+                        }
+                    }
+                }
+                GlassPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = 30.dp) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                        CallControlOrb(if (muted) Icons.Rounded.MicOff else Icons.Rounded.Mic, "Mute", muted) { onToggleMute(!muted) }
+                        CallControlOrb(Icons.Rounded.PanTool, "Raise", handRaised) { onToggleHand(!handRaised) }
+                        Surface(
+                            onClick = onLeave,
+                            shape = CircleShape,
+                            color = g.danger,
+                            modifier = Modifier
+                                .size(58.dp)
+                                .testTag("leave_group_call_btn")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.CallEnd, contentDescription = "Leave", tint = g.onBrand)
+                            }
                         }
                     }
                 }
@@ -981,7 +1077,7 @@ fun VideoScreen(
                             meetingLink = it
                             linkError = null
                         },
-                        placeholder = { Text("https://chat.coinivo.bond/meet/...") },
+                        placeholder = { Text("https://chat.coinivo.bond/join/...") },
                         isError = linkError != null || (meetingLink.isNotBlank() && parsed == null),
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
@@ -990,7 +1086,7 @@ fun VideoScreen(
                             .testTag("video_link_input")
                     )
                     val errText = linkError ?: if (meetingLink.isNotBlank() && parsed == null) {
-                        "Paste a valid meeting URL (https://chat.coinivo.bond/meet/...)."
+                        "Paste a valid meeting URL (https://chat.coinivo.bond/join/...)."
                     } else null
                     if (!errText.isNullOrBlank()) {
                         Text(errText, style = MaterialTheme.typography.bodySmall, color = g.danger)
@@ -1367,7 +1463,7 @@ fun VideoScreen(
                                     }
                                 }
                                 items(
-                                    items = shownMeetings,
+                                    items = shownMeetings.distinctBy { it.id.ifBlank { it.title } },
                                     key = { "meet_${it.id.ifBlank { it.title }}" }
                                 ) { m ->
                                     val idx = shownMeetings.indexOf(m)
@@ -1468,7 +1564,10 @@ fun MeetingsScreen(
                         }
                     }
                 } else {
-                    items(meetings, key = { it.id.ifBlank { it.hashCode().toString() } }) { m ->
+                    items(
+                        meetings.distinctBy { it.id.ifBlank { it.hashCode().toString() } },
+                        key = { it.id.ifBlank { it.hashCode().toString() } }
+                    ) { m ->
                         val meetUrl = TalqentBackendConfig.meetingUrl(m.code.ifBlank { m.id })
                         GlassPanel {
                             Text(m.title, style = MaterialTheme.typography.titleMedium)

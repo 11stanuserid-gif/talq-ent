@@ -151,6 +151,7 @@ fun TalqentGroundShadow(
     ) {
         val w = this.size.width
         val h = this.size.height
+        if (w <= 2f || h <= 2f || !w.isFinite() || !h.isFinite()) return@Canvas
         val lightBiasX = -w * 0.055f
         val cx = w * 0.5f + lightBiasX
         val cy = h * 0.52f
@@ -843,6 +844,7 @@ fun TalqentAnimatedMascot(
             Canvas(modifier = Modifier.size(size)) {
                 val w = this.size.width
                 val h = this.size.height
+                if (w <= 2f || h <= 2f || !w.isFinite() || !h.isFinite()) return@Canvas
                 val cx = w * 0.5f + totalOffsetXNorm * w + dragX.value * 0.65f
                 val cy = h * 0.5f + totalOffsetYNorm * h + dragY.value * 0.65f
                 val renderAlpha = (bodyReveal * flightAlpha.value).coerceIn(0f, 1f)
@@ -863,7 +865,8 @@ fun TalqentAnimatedMascot(
                         MascotMood.THINKING -> if (isDark) Color(0x588269FF) else Color(0x346F54F0)
                         else -> if (isDark) Color(0x4EA388FF) else Color(0x289D7CFF)
                     }
-                    val haloR = w * (0.49f + sin(t * 2f) * 0.026f + if (isDark) 0.06f else 0f) * flightDepthScale.value
+                    val haloR = (w * (0.49f + sin(t * 2f) * 0.026f + if (isDark) 0.06f else 0f) * flightDepthScale.value)
+                        .coerceAtLeast(1f)
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(haloColor, if (isDark) Color(0x2884E2FF) else Color(0x14D7F0FF), Color.Transparent),
@@ -1155,6 +1158,7 @@ internal fun DrawScope.drawTalqentGhostBody(
     dragLagY: Float,
     alpha: Float
 ) {
+    if (w <= 2f || h <= 2f || !w.isFinite() || !h.isFinite()) return
     val path = buildGhostPath(w, h, t, dragLagX, dragLagY)
     val wave1 = sin(t * 3.1f) * 0.022f
     val wave2 = sin(t * 3.1f - 1.1f) * 0.026f
@@ -1341,7 +1345,7 @@ internal fun DrawScope.drawExpressiveEyes(
     eyeScaleX: Float = 1f,
     eyeScaleY: Float = 1f
 ) {
-    if (alpha <= 0.02f) return
+    if (alpha <= 0.02f || w <= 2f || h <= 2f || !w.isFinite() || !h.isFinite()) return
     val leftBaseX = w * (0.40f + 0.16f * bodyReveal) + shiftX
     val leftBaseY = h * (0.48f - 0.12f * bodyReveal) + shiftY
     val rightBaseX = w * (0.60f + 0.10f * bodyReveal) + shiftX

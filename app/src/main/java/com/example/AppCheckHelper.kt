@@ -16,23 +16,27 @@ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
+        val apps = runCatching { FirebaseApp.getApps(context) }.getOrNull().orEmpty()
+        if (apps.isEmpty()) {
             FirebaseApp.initializeApp(context)
         }
 
         if (BuildConfig.DEBUG) {
             val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
             if (!debugToken.isNullOrEmpty()) {
-                val persistenceKey = FirebaseApp.getInstance().persistenceKey
-                val prefs = context.getSharedPreferences(
-                    "$DEBUG_STORE_PREFIX$persistenceKey",
-                    Context.MODE_PRIVATE
-                )
-                // Synchronous commit ensures secret exists before DebugAppCheckProviderFactory reads it.
-                prefs.edit()
-                    .putString(DEBUG_SECRET_KEY, debugToken)
-                    .commit()
-                Log.d(TAG, "App Check debug secret configured.")
+                val app = runCatching { FirebaseApp.getInstance() }.getOrNull()
+                if (app != null) {
+                    val persistenceKey = app.persistenceKey
+                    val prefs = context.getSharedPreferences(
+                        "$DEBUG_STORE_PREFIX$persistenceKey",
+                        Context.MODE_PRIVATE
+                    )
+                    // Synchronous commit ensures secret exists before DebugAppCheckProviderFactory reads it.
+                    prefs.edit()
+                        .putString(DEBUG_SECRET_KEY, debugToken)
+                        .commit()
+                    Log.d(TAG, "App Check debug secret configured.")
+                }
             } else {
                 Log.w(TAG, "No App Check debug token in launch intent.")
             }
@@ -55,13 +59,13 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     )
                     Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
                 } else {
-                    Log.e(TAG, "recaptcha_site_key is blank.")
+                    Log.w(TAG, "recaptcha_site_key is blank.")
                 }
             } else {
-                Log.e(TAG, "recaptcha_site_key string resource not found.")
+                Log.w(TAG, "recaptcha_site_key string resource not found.")
             }
         }
-    } catch (e: Exception) {
-        Log.e(TAG, "Failed to initialize Firebase App Check", e)
+    } catch (t: Throwable) {
+        Log.e(TAG, "Failed to initialize Firebase App Check", t)
     }
 }

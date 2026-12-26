@@ -594,7 +594,8 @@ fun TalqentPaperPlaneHero(
             ) {
                 val cw = size.width
                 val ch = size.height
-                val dpScale = density
+                if (cw <= 2f || ch <= 2f || !cw.isFinite() || !ch.isFinite()) return@Canvas
+                val dpScale = density.coerceAtLeast(0.5f)
 
                 val stageCx = cw * 0.50f
                 val stageCy = ch * 0.56f
@@ -619,10 +620,10 @@ fun TalqentPaperPlaneHero(
                 }
 
                 // Responsive hero scale (cinematically zooms out slightly during the 360° stunt loop)
-                val pwBase = min(cw * 0.65f, 232f * dpScale)
-                val pw = pwBase * planeZoom.value
-                val ph = pw * 0.74f
-                val gs = pw * 0.59f // Large expressive ghost (~137dp resting on 360dp phones)
+                val pwBase = min(cw * 0.65f, 232f * dpScale).coerceAtLeast(16f)
+                val pw = (pwBase * planeZoom.value).coerceAtLeast(12f)
+                val ph = (pw * 0.74f).coerceAtLeast(9f)
+                val gs = (pw * 0.59f).coerceAtLeast(8f) // Large expressive ghost (~137dp resting on 360dp phones)
 
                 val planeCenterX = stageCx + planeX.value * dpScale
                 val planeCenterY = stageCy + (planeY.value + hoverBobY) * dpScale
@@ -1040,6 +1041,7 @@ private fun DrawScope.drawCurledGrippingFingers(
     isBackArm: Boolean,
     alpha: Float
 ) {
+    if (palmRadius <= 0.5f || !palmRadius.isFinite()) return
     val core = if (isBackArm) Color(0xFFDBD2FC) else Color(0xFFFAF8FF)
     val shade = if (isBackArm) Color(0xFFB7A5F0) else Color(0xFFD5C7FA)
     val strokeColor = Color(0x3446329B)
@@ -1072,7 +1074,7 @@ private fun DrawScope.drawCurledGrippingFingers(
                 brush = Brush.radialGradient(
                     colors = listOf(Color.White, core, shade),
                     center = fCenter,
-                    radius = fh * 0.95f
+                    radius = (fh * 0.95f).coerceAtLeast(1f)
                 ),
                 topLeft = Offset(fx, fy),
                 size = Size(fw, fh),

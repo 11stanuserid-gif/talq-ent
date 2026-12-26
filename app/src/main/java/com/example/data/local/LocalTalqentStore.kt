@@ -90,10 +90,12 @@ class LocalTalqentStore(private val context: Context) {
         val raw = prefs.getString(KEY_ACCOUNTS, null) ?: return emptyList()
         return runCatching {
             val arr = JSONArray(raw)
-            List(arr.length()) { i ->
-                val o = arr.getJSONObject(i)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val hashId = o.optString("hashId")
+                if (hashId.isBlank()) return@mapNotNull null
                 HashAccount(
-                    hashId = o.optString("hashId"),
+                    hashId = hashId,
                     displayName = o.optString("displayName", "Talqent User"),
                     handle = o.optString("handle", ""),
                     createdAtMs = o.optLong("createdAtMs", 0L)
@@ -343,8 +345,8 @@ class LocalTalqentStore(private val context: Context) {
         val msgMap = mutableMapOf<String, List<ChatMessage>>()
         msgObj.keys().forEach { k ->
             val a = msgObj.optJSONArray(k) ?: JSONArray()
-            msgMap[k] = List(a.length()) { i ->
-                val m = a.getJSONObject(i)
+            msgMap[k] = (0 until a.length()).mapNotNull { i ->
+                val m = a.optJSONObject(i) ?: return@mapNotNull null
                 ChatMessage(
                     m.optString("id"), m.optString("conversationId"), m.optString("senderName"),
                     m.optString("text"), m.optString("timeLabel"), m.optBoolean("outgoing", true),
@@ -358,7 +360,7 @@ class LocalTalqentStore(private val context: Context) {
 
         fun <T> decodeList(key: String, fn: (JSONObject) -> T): List<T> {
             val a = o.optJSONArray(key) ?: return emptyList()
-            return List(a.length()) { i -> fn(a.getJSONObject(i)) }
+            return (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let(fn) }
         }
 
         return AccountSnapshot(
@@ -384,8 +386,8 @@ class LocalTalqentStore(private val context: Context) {
                 disappearingTimer = pr.optString("disappearingTimer", "Off"), mediaAutoDownload = pr.optBoolean("mediaAutoDownload", true),
                 notificationsEnabled = pr.optBoolean("notificationsEnabled", true), reduceMotion = pr.optBoolean("reduceMotion", false)
             ),
-            conversations = List(convArr.length()) { i ->
-                val c = convArr.getJSONObject(i)
+            conversations = (0 until convArr.length()).mapNotNull { i ->
+                val c = convArr.optJSONObject(i) ?: return@mapNotNull null
                 Conversation(
                     c.optString("id"), c.optString("title"), c.optString("subtitle"), c.optString("lastMessage"),
                     c.optString("lastTimeLabel"), c.optLong("unreadCount"), c.optString("avatarInitials"), c.optString("avatarTone", "teal"),

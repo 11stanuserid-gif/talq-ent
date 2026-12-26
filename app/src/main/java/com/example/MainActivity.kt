@@ -133,10 +133,12 @@ import com.example.ui.screens.settings.ThemeColoursScreen
 import com.example.ui.screens.settings.WallpaperScreen
 import com.example.ui.theme.TalqentTheme
 import com.example.ui.viewmodel.TalqentViewModel
+import com.example.util.CrashReporter
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashReporter.install(this)
         // Configure Firebase App Check so Talqent AI stays live (no sign-in needed)
         configureAppCheck(this, intent)
         enableEdgeToEdge()
@@ -148,6 +150,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun TalqentRoot() {
+    val rootCtx = LocalContext.current
     val vm: TalqentViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
@@ -159,6 +162,12 @@ private fun TalqentRoot() {
             }
         }
     )
+
+    LaunchedEffect(Unit) {
+        CrashReporter.consumePendingReport(rootCtx)?.let { pending ->
+            vm.flushPendingCrashReport(pending)
+        }
+    }
 
     val activeHashId by vm.activeHashId.collectAsStateWithLifecycle()
     val savedAccounts by vm.savedAccounts.collectAsStateWithLifecycle()
@@ -288,6 +297,7 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
     val discoveredChannels by vm.discoveredChannels.collectAsStateWithLifecycle()
     val typingChats by vm.typingChats.collectAsStateWithLifecycle()
     val activeCallSession by vm.activeCallSession.collectAsStateWithLifecycle()
+    val incomingCall by vm.incomingCall.collectAsStateWithLifecycle()
 
     val conversations = (conversationsState as? UiState.Success)?.data ?: emptyList()
     val unreadTotal = remember(conversations) {
@@ -584,7 +594,11 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                             navController.navigate(TalqentRoutes.activeCall(peer, media))
                         },
                         onOpenDialpad = { navController.navigate(TalqentRoutes.DIALPAD) },
-                        onOpenGroupCall = { room -> navController.navigate(TalqentRoutes.groupCall(room)) }
+                        onOpenGroupCall = { room ->
+                            vm.joinMeetingRoom(room, isCode = true) { ok, title, _ ->
+                                if (ok) navController.navigate(TalqentRoutes.groupCall(title))
+                            }
+                        }
                     )
                 }
                 composable(TalqentRoutes.VIDEO) {
@@ -592,7 +606,13 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                         meetings = meetings,
                         isRefreshing = isRefreshingMeetings,
                         onRefresh = { vm.syncRemoteMeetings(manual = true) },
-                        onJoinRoom = { room -> navController.navigate(TalqentRoutes.groupCall(room)) },
+                        onJoinRoom = { room ->
+                            val matched = meetings.firstOrNull { it.title == room || it.code == room || it.id == room }
+                            val idOrCode = matched?.id?.ifBlank { matched.code } ?: room
+                            vm.joinMeetingRoom(idOrCode, isCode = matched == null) { ok, title, _ ->
+                                if (ok) navController.navigate(TalqentRoutes.groupCall(title))
+                            }
+                        },
                         onOpenMeetings = { navController.navigate(TalqentRoutes.MEETINGS) },
                         onOpenScheduleMeeting = { navController.navigate(TalqentRoutes.SCHEDULE_MEETING) }
                     )
@@ -851,6 +871,8 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                         peerName = peer,
                         mediaType = media,
                         callSession = activeCallSession,
+                        onToggleMute = vm::toggleCallMute,
+                        onToggleVideo = vm::toggleCallVideo,
                         onEndCall = { duration ->
                             vm.endActiveCall(duration)
                             navController.popBackStack()
@@ -874,13 +896,32 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                     GroupCallScreen(
                         roomTitle = room,
                         localDisplayName = profile.displayName,
-                        onLeave = { navController.popBackStack() }
+                        callSession = activeCallSession,
+                        onToggleMute = vm::toggleCallMute,
+                        onToggleHand = vm::toggleCallHand,
+                        onHostControl = vm::sendHostControl,
+                        onDecideWaitlist = vm::decideWaitlist,
+                        onToggleRecording = vm::toggleRecordingMetadata,
+                        onEndForAll = {
+                            vm.endMeetingForAll()
+                            navController.popBackStack()
+                        },
+                        onLeave = {
+                            vm.leaveMeetingRoom()
+                            navController.popBackStack()
+                        }
                     )
                 }
                 composable(TalqentRoutes.MEETINGS) {
                     MeetingsScreen(
                         meetings = meetings,
-                        onJoinRoom = { room -> navController.navigate(TalqentRoutes.groupCall(room)) },
+                        onJoinRoom = { room ->
+                            val matched = meetings.firstOrNull { it.title == room || it.code == room || it.id == room }
+                            val idOrCode = matched?.id?.ifBlank { matched.code } ?: room
+                            vm.joinMeetingRoom(idOrCode, isCode = matched == null) { ok, title, _ ->
+                                if (ok) navController.navigate(TalqentRoutes.groupCall(title))
+                            }
+                        },
                         onOpenSchedule = { navController.navigate(TalqentRoutes.SCHEDULE_MEETING) },
                         onCopyNotice = vm::showMessage,
                         onBack = { navController.popBackStack() }
@@ -1251,6 +1292,43 @@ private fun TalqentAppShell(vm: TalqentViewModel) {
                 onDismiss = vm::dismissInAppBanner,
                 modifier = Modifier.align(Alignment.TopCenter)
             )
+
+            incomingCall?.let { inc ->
+                val gCall = LocalTalqentGlass.current
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { vm.declineIncomingCall() },
+                    title = {
+                        androidx.compose.material3.Text(
+                            if (inc.video) "Incoming Video Call" else "Incoming Voice Call"
+                        )
+                    },
+                    text = {
+                        androidx.compose.material3.Text("${inc.fromName} is calling you…")
+                    },
+                    confirmButton = {
+                        androidx.compose.material3.Button(
+                            onClick = {
+                                vm.acceptIncomingCall { peer, media ->
+                                    navController.navigate(TalqentRoutes.activeCall(peer, media))
+                                }
+                            },
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                containerColor = gCall.onlineGreen,
+                                contentColor = gCall.onBrand
+                            )
+                        ) {
+                            androidx.compose.material3.Text("Accept")
+                        }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = { vm.declineIncomingCall() }
+                        ) {
+                            androidx.compose.material3.Text("Decline", color = gCall.danger)
+                        }
+                    }
+                )
+            }
 
             SnackbarHost(
                 hostState = snackbarHostState,

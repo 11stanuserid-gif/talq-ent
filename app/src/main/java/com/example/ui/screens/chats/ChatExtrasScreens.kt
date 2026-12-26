@@ -368,7 +368,10 @@ fun StarredMessagesScreen(
                         }
                     }
                 } else {
-                    items(starredMessages, key = { it.id }) { msg ->
+                    items(
+                        starredMessages.distinctBy { "${it.conversationId}_${it.id}" },
+                        key = { "${it.conversationId}_${it.id}" }
+                    ) { msg ->
                         val who = titleByConv[msg.conversationId]
                             ?: msg.senderName.ifBlank { "Chat" }
                         GlassPanel(
@@ -750,7 +753,10 @@ fun DiscoverChannelsScreen(
                         val existingIds = channels.map { it.id }.toSet()
                         val remoteList = discoveredChannels.data.filterNot { it.id in existingIds }
                         if (remoteList.isNotEmpty()) {
-                            items(remoteList, key = { "disc_${it.id}_${it.code}" }) { rc ->
+                            items(
+                                remoteList.distinctBy { "disc_${it.id}_${it.code}" },
+                                key = { "disc_${it.id}_${it.code}" }
+                            ) { rc ->
                                 val codeOrId = rc.code.ifBlank { rc.id }
                                 GlassPanel {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -808,7 +814,7 @@ fun DiscoverChannelsScreen(
                         }
                     }
                 } else {
-                    items(channels, key = { it.id }) { ch ->
+                    items(channels.distinctBy { it.id }, key = { it.id }) { ch ->
                         GlassPanel {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 TalqentAvatar(ch.avatarInitials.ifBlank { ch.title.take(2) }, ch.avatarTone, 46.dp)
@@ -1289,8 +1295,7 @@ fun StatusScreen(
     var caption by remember { mutableStateOf("") }
     var tone by remember { mutableStateOf("teal") }
 
-    if (activePost != null) {
-        val post = activePost!!
+    activePost?.let { post ->
         val bg = when (post.accentTone) {
             "terracotta" -> AccentTerracotta
             "sage" -> AccentSage

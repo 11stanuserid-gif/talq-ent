@@ -20,7 +20,7 @@ object TalqentBackendConfig {
     const val WS_BASE_URL = "wss://chat.coinivo.bond"
     const val HEADER_HASH = "x-tq-hash"
     fun inviteUrl(chatCode: String): String = "$BASE_URL/join/${Uri.encode(chatCode)}"
-    fun meetingUrl(meetingCode: String): String = "$BASE_URL/meet/${Uri.encode(meetingCode)}"
+    fun meetingUrl(meetingCode: String): String = "$BASE_URL/join/${Uri.encode(meetingCode)}"
     fun fileUrl(fileId: String, raw: Boolean = false): String =
         "$BASE_URL/file/${Uri.encode(fileId)}" + if (raw) "?raw=1" else ""
     fun groupAvatarUrl(chatId: String): String = "$BASE_URL/gavatar/${Uri.encode(chatId)}"
@@ -111,7 +111,128 @@ data class RemoteMeeting(
     val meetAt: String,
     val hostName: String,
     val code: String,
-    val status: String
+    val status: String,
+    val meetAtEpochMs: Long = 0L,
+    val durationMin: Int = 60,
+    val locked: Boolean = false,
+    val cancelled: Boolean = false,
+    val ended: Boolean = false,
+    val callActive: Boolean = false,
+    val callCount: Int = 0,
+    val waitroom: Boolean = false
+)
+
+data class CallConfig(
+    val turnConfigured: Boolean = false,
+    val sfuConfigured: Boolean = false,
+    val iceEndpoint: String = "/api/ice",
+    val metadataOnlyRecording: Boolean = true,
+    val serverMediaCapture: Boolean = false
+)
+
+data class IceServerEntry(
+    val urls: List<String>,
+    val username: String = "",
+    val credential: String = ""
+)
+
+data class IceConfig(
+    val iceServers: List<IceServerEntry> = emptyList(),
+    val turnConfigured: Boolean = false,
+    val turnAvailable: Boolean = false,
+    val ttl: Int = 0,
+    val expiresAt: Long = 0L
+)
+
+data class CallInviteResult(
+    val ok: Boolean,
+    val callId: String = "",
+    val busy: Boolean = false
+)
+
+data class IncomingCall(
+    val callId: String,
+    val chatId: String,
+    val from: String,
+    val fromName: String,
+    val at: Long,
+    val video: Boolean = false
+)
+
+data class CallStateResult(
+    val ended: Boolean,
+    val accepted: Boolean,
+    val kind: String,
+    val at: Long
+)
+
+data class CallParticipant(
+    val code: String,
+    val name: String,
+    val role: String = "member",
+    val isHost: Boolean = false,
+    val joinedAt: Long = 0L,
+    val muted: Boolean = false,
+    val video: Boolean = false,
+    val hand: Boolean = false,
+    val sharing: Boolean = false,
+    val lastSeen: Long = 0L
+)
+
+data class CallParticipantsResult(
+    val active: Boolean = false,
+    val count: Int = 0,
+    val callId: String = "",
+    val state: String = "",
+    val host: String = "",
+    val locked: Boolean = false,
+    val waitroom: Boolean = false,
+    val participants: List<CallParticipant> = emptyList()
+)
+
+data class MeetingDetail(
+    val id: String = "",
+    val code: String = "",
+    val title: String = "Meeting",
+    val createdBy: String = "",
+    val waitroom: Boolean = false,
+    val meetAtEpochMs: Long = 0L,
+    val durationMin: Int = 60,
+    val locked: Boolean = false,
+    val cancelled: Boolean = false,
+    val ended: Boolean = false,
+    val callActive: Boolean = false,
+    val callCount: Int = 0,
+    val isHost: Boolean = false,
+    val participants: List<CallParticipant> = emptyList()
+)
+
+data class MeetingJoinResult(
+    val ok: Boolean,
+    val waiting: Boolean = false,
+    val requested: Boolean = false,
+    val locked: Boolean = false,
+    val gone: Boolean = false,
+    val meeting: MeetingDetail? = null,
+    val count: Int = 0,
+    val participants: List<CallParticipant> = emptyList(),
+    val errorMessage: String? = null
+)
+
+data class WaitlistEntry(
+    val code: String,
+    val name: String,
+    val at: Long
+)
+
+data class RecordingEntry(
+    val id: String,
+    val startedBy: String,
+    val startedAt: Long,
+    val stoppedAt: Long = 0L,
+    val active: Boolean = false,
+    val metadataOnly: Boolean = true,
+    val serverMediaCapture: Boolean = false
 )
 
 data class RemoteSearchAgent(
@@ -688,32 +809,61 @@ class TalqentApiClient(
             buildList {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    val id = obj.optString("id").ifBlank { "mtg_$i" }
+                    val id = obj.optString("id").ifBlank { obj.optString("chatId").ifBlank { "mtg_$i" } }
+                    val meetAtRaw = obj.opt("meetAt")
+                    val meetAtMs = when (meetAtRaw) {
+                        is Number -> meetAtRaw.toLong()
+                        is String -> meetAtRaw.toLongOrNull() ?: 0L
+                        else -> 0L
+                    }
+                    val meetAtLabel = if (meetAtMs > 0L) {
+                        java.text.SimpleDateFormat("MMM d · h:mm a", java.util.Locale.getDefault())
+                            .format(java.util.Date(meetAtMs))
+                    } else {
+                        obj.optString("meetAt", obj.optString("schedule", "Instant meeting"))
+                    }
+                    val cancelledAt = obj.optLong("meetCancelledAt", 0L)
+                    val endedFlag = obj.optBoolean("ended", false) || obj.optLong("meetEndedAt", 0L) > 0L
+                    val callActive = obj.optBoolean("callActive", false)
+                    val status = when {
+                        callActive -> "live"
+                        cancelledAt > 0L -> "cancelled"
+                        endedFlag -> "ended"
+                        else -> obj.optString("status", "upcoming")
+                    }
                     add(
                         RemoteMeeting(
                             id = id,
                             title = obj.optString("title", "Meeting"),
-                            meetAt = obj.optString("meetAt", obj.optString("schedule", "")),
-                            hostName = obj.optString("hostName", obj.optString("host", "")),
-                            code = obj.optString("code", ""),
-                            status = obj.optString("status", "upcoming")
+                            meetAt = meetAtLabel,
+                            hostName = obj.optString("hostName", obj.optString("host", obj.optString("createdBy", ""))),
+                            code = obj.optString("code", obj.optString("chatCode", "")),
+                            status = status,
+                            meetAtEpochMs = meetAtMs,
+                            durationMin = obj.optInt("meetDurationMin", obj.optInt("durationMin", 60)),
+                            locked = obj.optBoolean("meetLocked", obj.optBoolean("locked", false)),
+                            cancelled = cancelledAt > 0L,
+                            ended = endedFlag,
+                            callActive = callActive,
+                            callCount = obj.optInt("callCount", 0),
+                            waitroom = obj.optBoolean("waitroom", false)
                         )
                     )
                 }
             }
         }
 
-    /** `POST /api/meetings {hash, title, meetAt, memberCodes?}`. */
+    /** `POST /api/meetings {hash, title, meetAt?, memberCodes?}` (meetAt epoch ms; omitted = instant). */
     suspend fun createMeeting(
         hash: String,
         title: String,
-        meetAt: String,
+        meetAtEpochMs: Long? = null,
         memberCodes: List<String> = emptyList()
     ): ApiResult<JSONObject> {
         val body = JSONObject()
             .put("hash", hash.trim())
             .put("title", title.trim())
-            .put("meetAt", meetAt.trim())
+        if (meetAtEpochMs != null && meetAtEpochMs > 0L) body.put("meetAt", meetAtEpochMs)
         if (memberCodes.isNotEmpty()) body.put("memberCodes", JSONArray(memberCodes))
         return executePost("/api/meetings", body) { it }
     }
@@ -860,35 +1010,447 @@ class TalqentApiClient(
     suspend fun getAdminLogs(hash: String, chatId: String): ApiResult<JSONObject> =
         executeGet("/api/chat/logs?chatId=${Uri.encode(chatId)}", hash = hash) { it }
 
-    /** `GET /api/calls/history` — alias of `/api/calls`. */
+    /** `GET /api/calls/history` — alias of `/api/calls` (last 50 merged). */
     suspend fun getCallHistory(hash: String): ApiResult<JSONObject> =
         executeGet("/api/calls/history", hash = hash) { it }
 
-    /** `POST /api/calls/start` — alias of `/api/call/signal`. */
-    suspend fun startCallRemote(
+    /** `GET /api/call/config` — TURN/SFU availability (never returns secrets). */
+    suspend fun getCallConfig(hash: String): ApiResult<CallConfig> =
+        executeGet("/api/call/config", hash = hash) { json ->
+            val rec = json.optJSONObject("recording")
+            CallConfig(
+                turnConfigured = json.optBoolean("turnConfigured", false),
+                sfuConfigured = json.optBoolean("sfuConfigured", false),
+                iceEndpoint = json.optString("iceEndpoint", "/api/ice"),
+                metadataOnlyRecording = rec?.optBoolean("metadataOnly", true) ?: true,
+                serverMediaCapture = rec?.optBoolean("serverMediaCapture", false) ?: false
+            )
+        }
+
+    /** `GET /api/ice` — returns STUN + short-lived Cloudflare TURN credentials. */
+    suspend fun getIceConfig(hash: String): ApiResult<IceConfig> =
+        executeGet("/api/ice", hash = hash) { json ->
+            val arr = json.optJSONArray("iceServers") ?: JSONArray()
+            val servers = buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val urlsVal = obj.opt("urls")
+                    val urlsList = when (urlsVal) {
+                        is JSONArray -> (0 until urlsVal.length()).mapNotNull { urlsVal.optString(it).takeIf(String::isNotBlank) }
+                        is String -> listOfNotNull(urlsVal.takeIf(String::isNotBlank))
+                        else -> emptyList()
+                    }
+                    if (urlsList.isNotEmpty()) {
+                        add(
+                            IceServerEntry(
+                                urls = urlsList,
+                                username = obj.optString("username", ""),
+                                credential = obj.optString("credential", "")
+                            )
+                        )
+                    }
+                }
+            }
+            IceConfig(
+                iceServers = servers,
+                turnConfigured = json.optBoolean("turnConfigured", false),
+                turnAvailable = json.optBoolean("turnAvailable", false),
+                ttl = json.optInt("ttl", 0),
+                expiresAt = json.optLong("expiresAt", 0L)
+            )
+        }
+
+    /** `POST /api/call/invite {hash, chatId, video}` — rings callee or returns `busy:true`. */
+    suspend fun inviteCall(
         hash: String,
         chatId: String,
-        mediaType: String = "audio"
+        video: Boolean
+    ): ApiResult<CallInviteResult> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("video", video)
+        return executePost("/api/call/invite", body) { json ->
+            CallInviteResult(
+                ok = json.optBoolean("ok", true),
+                callId = json.optString("callId", json.optString("id", "")),
+                busy = json.optBoolean("busy", false)
+            )
+        }
+    }
+
+    /** `GET /api/call/incoming` — polls ringing calls (75s window) if WS was missed. */
+    suspend fun getIncomingCalls(hash: String): ApiResult<List<IncomingCall>> =
+        executeGet("/api/call/incoming", hash = hash) { json ->
+            val arr = json.optJSONArray("incoming") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val callId = obj.optString("callId", "")
+                    if (callId.isBlank()) continue
+                    val data = obj.optJSONObject("data")
+                    add(
+                        IncomingCall(
+                            callId = callId,
+                            chatId = obj.optString("chatId", ""),
+                            from = obj.optString("from", ""),
+                            fromName = obj.optString("fromName", "Contact"),
+                            at = obj.optLong("at", 0L),
+                            video = data?.optBoolean("video", false) ?: obj.optBoolean("video", false)
+                        )
+                    )
+                }
+            }
+        }
+
+    /** `POST /api/call/signal {hash, chatId, callId, kind, data}`. */
+    suspend fun sendCallSignal(
+        hash: String,
+        chatId: String,
+        callId: String,
+        kind: String,
+        data: JSONObject = JSONObject()
     ): ApiResult<JSONObject> {
         val body = JSONObject()
             .put("hash", hash.trim())
             .put("chatId", chatId)
-            .put("type", mediaType)
-        return executePost("/api/calls/start", body) { it }
+            .put("kind", kind)
+            .put("data", data)
+        if (callId.isNotBlank()) body.put("callId", callId)
+        return executePost("/api/call/signal", body) { it }
     }
 
-    /** `POST /api/calls/signal` — WebRTC/call signaling alias. */
-    suspend fun sendCallSignalRemote(
+    /** `POST /api/call/heartbeat` — updates live call state & quality stats every ~15s. */
+    suspend fun sendCallHeartbeat(
+        hash: String,
+        chatId: String,
+        muted: Boolean,
+        video: Boolean,
+        hand: Boolean,
+        sharing: Boolean = false,
+        quality: JSONObject? = null
+    ): ApiResult<CallParticipantsResult> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("muted", muted)
+            .put("video", video)
+            .put("hand", hand)
+            .put("sharing", sharing)
+        if (quality != null) body.put("quality", quality)
+        return executePost("/api/call/heartbeat", body) { parseCallParticipants(it) }
+    }
+
+    /** `GET /api/call/state?callId=`. */
+    suspend fun getCallState(hash: String, callId: String): ApiResult<CallStateResult> =
+        executeGet("/api/call/state?callId=${Uri.encode(callId)}", hash = hash) { json ->
+            CallStateResult(
+                ended = json.optBoolean("ended", false),
+                accepted = json.optBoolean("accepted", false),
+                kind = json.optString("kind", ""),
+                at = json.optLong("at", 0L)
+            )
+        }
+
+    /** `POST /api/call/log {hash, callId, chatId, kind, result, dur}`. */
+    suspend fun logCallResult(
         hash: String,
         callId: String,
-        signal: JSONObject
+        chatId: String,
+        kind: String,
+        result: String,
+        durSeconds: Int
     ): ApiResult<JSONObject> {
         val body = JSONObject()
             .put("hash", hash.trim())
             .put("callId", callId)
-            .put("signal", signal)
-        return executePost("/api/calls/signal", body) { it }
+            .put("chatId", chatId)
+            .put("kind", kind)
+            .put("result", result)
+            .put("dur", durSeconds.coerceAtLeast(0))
+        return executePost("/api/call/log", body) { it }
     }
+
+    /** `GET /api/call/participants?chatId=`. */
+    suspend fun getCallParticipants(hash: String, chatId: String): ApiResult<CallParticipantsResult> =
+        executeGet("/api/call/participants?chatId=${Uri.encode(chatId)}", hash = hash) {
+            parseCallParticipants(it)
+        }
+
+    /** `POST /api/call/end-for-all {hash, chatId}` (host/admin). */
+    suspend fun endCallForAll(hash: String, chatId: String): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+        return executePost("/api/call/end-for-all", body) { it }
+    }
+
+    /** `POST /api/sfu/session {hash, chatId}` → `{sessionId}` (Cloudflare Realtime SFU). */
+    suspend fun createSfuSession(hash: String, chatId: String): ApiResult<String> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+        return executePost("/api/sfu/session", body) { json ->
+            json.optString("sessionId", "")
+        }
+    }
+
+    /** `POST /api/sfu/call {hash, sessionId, op, body}`. */
+    suspend fun sfuCall(
+        hash: String,
+        sessionId: String,
+        op: String,
+        sfuBody: JSONObject
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("sessionId", sessionId)
+            .put("op", op)
+            .put("body", sfuBody)
+        return executePost("/api/sfu/call", body) { it }
+    }
+
+    /** `POST /api/sfu/close {hash, sessionId}`. */
+    suspend fun closeSfuSession(hash: String, sessionId: String): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("sessionId", sessionId)
+        return executePost("/api/sfu/close", body) { it }
+    }
+
+    /** `GET /api/meeting/peek?code=`. */
+    suspend fun peekMeeting(code: String): ApiResult<MeetingDetail> =
+        executeGet("/api/meeting/peek?code=${Uri.encode(code.trim())}", hash = null) { json ->
+            parseMeetingDetail(json.optJSONObject("meeting") ?: json, json)
+        }
+
+    /** `GET /api/meeting?chatId=` or `?code=`. */
+    suspend fun getMeetingDetail(hash: String, idOrCode: String, isCode: Boolean = false): ApiResult<MeetingDetail> {
+        val param = if (isCode) "code" else "chatId"
+        return executeGet("/api/meeting?$param=${Uri.encode(idOrCode.trim())}", hash = hash) { json ->
+            parseMeetingDetail(json.optJSONObject("meeting") ?: json, json)
+        }
+    }
+
+    /** `POST /api/meeting/join` — explicit join handling waitroom, locked (423), cancelled/ended (410), approval. */
+    suspend fun joinMeeting(
+        hash: String,
+        chatId: String? = null,
+        code: String? = null,
+        muted: Boolean = false,
+        video: Boolean = true
+    ): ApiResult<MeetingJoinResult> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("muted", muted)
+            .put("video", video)
+        if (!chatId.isNullOrBlank()) body.put("chatId", chatId.trim())
+        if (!code.isNullOrBlank()) body.put("code", code.trim())
+        return when (val res = executePost("/api/meeting/join", body) { it }) {
+            is ApiResult.Ok -> {
+                val json = res.value
+                val callObj = json.optJSONObject("call")
+                val parts = callObj?.let { parseParticipantArray(it.optJSONArray("participants")) }.orEmpty()
+                ApiResult.Ok(
+                    MeetingJoinResult(
+                        ok = true,
+                        waiting = json.optBoolean("waiting", false),
+                        requested = json.optBoolean("requested", false),
+                        meeting = json.optJSONObject("meeting")?.let { parseMeetingDetail(it, json) },
+                        count = callObj?.optInt("count", parts.size) ?: parts.size,
+                        participants = parts
+                    ),
+                    res.requestId
+                )
+            }
+            is ApiResult.Err -> {
+                ApiResult.Ok(
+                    MeetingJoinResult(
+                        ok = false,
+                        locked = res.code == 423,
+                        gone = res.code == 410,
+                        errorMessage = res.message
+                    ),
+                    res.requestId
+                )
+            }
+        }
+    }
+
+    /** `POST /api/meeting/leave {hash, chatId}`. */
+    suspend fun leaveMeeting(hash: String, chatId: String): ApiResult<JSONObject> {
+        val body = JSONObject().put("hash", hash.trim()).put("chatId", chatId)
+        return executePost("/api/meeting/leave", body) { it }
+    }
+
+    /** `POST /api/meeting/end {hash, chatId}` (host/admin). */
+    suspend fun endMeeting(hash: String, chatId: String): ApiResult<JSONObject> {
+        val body = JSONObject().put("hash", hash.trim()).put("chatId", chatId)
+        return executePost("/api/meeting/end", body) { it }
+    }
+
+    /** `POST /api/meeting/update` (host/admin). */
+    suspend fun updateMeeting(
+        hash: String,
+        chatId: String,
+        title: String? = null,
+        meetAtMs: Long? = null,
+        durationMin: Int? = null,
+        waitroom: Boolean? = null,
+        locked: Boolean? = null
+    ): ApiResult<JSONObject> {
+        val body = JSONObject().put("hash", hash.trim()).put("chatId", chatId)
+        if (!title.isNullOrBlank()) body.put("title", title.trim())
+        if (meetAtMs != null && meetAtMs > 0L) body.put("meetAt", meetAtMs)
+        if (durationMin != null && durationMin > 0) body.put("durationMin", durationMin)
+        if (waitroom != null) body.put("waitroom", waitroom)
+        if (locked != null) body.put("locked", locked)
+        return executePost("/api/meeting/update", body) { it }
+    }
+
+    /** `POST /api/meeting/cancel {hash, chatId}`. */
+    suspend fun cancelMeeting(hash: String, chatId: String): ApiResult<JSONObject> {
+        val body = JSONObject().put("hash", hash.trim()).put("chatId", chatId)
+        return executePost("/api/meeting/cancel", body) { it }
+    }
+
+    /** `POST /api/meeting/waitroom {hash, chatId, flag}`. */
+    suspend fun setMeetingWaitroom(hash: String, chatId: String, flag: Boolean): ApiResult<JSONObject> {
+        val body = JSONObject().put("hash", hash.trim()).put("chatId", chatId).put("flag", flag)
+        return executePost("/api/meeting/waitroom", body) { it }
+    }
+
+    /** `GET /api/call/waitlist?chatId=` (host/admin). */
+    suspend fun getWaitlist(hash: String, chatId: String): ApiResult<List<WaitlistEntry>> =
+        executeGet("/api/call/waitlist?chatId=${Uri.encode(chatId)}", hash = hash) { json ->
+            val arr = json.optJSONArray("waitlist") ?: json.optJSONArray("waiting") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val code = obj.optString("code", "")
+                    if (code.isNotBlank()) {
+                        add(WaitlistEntry(code, obj.optString("name", code), obj.optLong("at", 0L)))
+                    }
+                }
+            }
+        }
+
+    /** `POST /api/call/admit` or `/api/call/reject`. */
+    suspend fun decideWaitlist(hash: String, chatId: String, targetCode: String, admit: Boolean): ApiResult<JSONObject> {
+        val path = if (admit) "/api/call/admit" else "/api/call/reject"
+        val body = JSONObject().put("hash", hash.trim()).put("chatId", chatId).put("code", targetCode.trim())
+        return executePost(path, body) { it }
+    }
+
+    /** `GET /api/call/waiting?chatId=` (guest poll). */
+    suspend fun getWaitingStatus(hash: String, chatId: String): ApiResult<Pair<Boolean, Boolean>> =
+        executeGet("/api/call/waiting?chatId=${Uri.encode(chatId)}", hash = hash) { json ->
+            json.optBoolean("waiting", false) to json.optBoolean("admitted", false)
+        }
+
+    /** `POST /api/meeting/control` (`lock`, `unlock`, `waitroom`, `mute`, `mute-all`, `unmute-request`, `kick`, `ban`). */
+    suspend fun sendMeetingControl(
+        hash: String,
+        chatId: String,
+        action: String,
+        code: String? = null,
+        flag: Boolean? = null
+    ): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("action", action)
+        if (!code.isNullOrBlank()) body.put("code", code.trim())
+        if (flag != null) body.put("flag", flag)
+        return executePost("/api/meeting/control", body) { it }
+    }
+
+    /** `POST /api/meeting/recording {hash, chatId, action:"start|stop"}` (consent metadata only). */
+    suspend fun toggleMeetingRecording(hash: String, chatId: String, start: Boolean): ApiResult<JSONObject> {
+        val body = JSONObject()
+            .put("hash", hash.trim())
+            .put("chatId", chatId)
+            .put("action", if (start) "start" else "stop")
+        return executePost("/api/meeting/recording", body) { it }
+    }
+
+    /** `GET /api/meeting/recordings?chatId=`. */
+    suspend fun getMeetingRecordings(hash: String, chatId: String): ApiResult<List<RecordingEntry>> =
+        executeGet("/api/meeting/recordings?chatId=${Uri.encode(chatId)}", hash = hash) { json ->
+            val arr = json.optJSONArray("recordings") ?: JSONArray()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val stoppedAt = obj.optLong("stoppedAt", 0L)
+                    add(
+                        RecordingEntry(
+                            id = obj.optString("id", "rec_$i"),
+                            startedBy = obj.optString("startedBy", obj.optString("by", "")),
+                            startedAt = obj.optLong("startedAt", obj.optLong("at", 0L)),
+                            stoppedAt = stoppedAt,
+                            active = stoppedAt <= 0L,
+                            metadataOnly = json.optBoolean("metadataOnly", true),
+                            serverMediaCapture = json.optBoolean("serverMediaCapture", false)
+                        )
+                    )
+                }
+            }
+        }
+
+    private fun parseParticipantArray(arr: JSONArray?): List<CallParticipant> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val p = arr.optJSONObject(i) ?: continue
+                val code = p.optString("code", "")
+                if (code.isBlank()) continue
+                add(
+                    CallParticipant(
+                        code = code,
+                        name = p.optString("name", code),
+                        role = p.optString("role", "member"),
+                        isHost = p.optBoolean("isHost", false),
+                        joinedAt = p.optLong("joinedAt", 0L),
+                        muted = p.optBoolean("muted", false),
+                        video = p.optBoolean("video", false),
+                        hand = p.optBoolean("hand", false),
+                        sharing = p.optBoolean("sharing", false),
+                        lastSeen = p.optLong("lastSeen", 0L)
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseCallParticipants(json: JSONObject): CallParticipantsResult =
+        CallParticipantsResult(
+            active = json.optBoolean("active", false),
+            count = json.optInt("count", 0),
+            callId = json.optString("callId", ""),
+            state = json.optString("state", ""),
+            host = json.optString("host", ""),
+            locked = json.optBoolean("locked", false),
+            waitroom = json.optBoolean("waitroom", false),
+            participants = parseParticipantArray(json.optJSONArray("participants"))
+        )
+
+    private fun parseMeetingDetail(m: JSONObject, root: JSONObject): MeetingDetail =
+        MeetingDetail(
+            id = m.optString("id", m.optString("chatId", "")),
+            code = m.optString("code", ""),
+            title = m.optString("title", "Meeting"),
+            createdBy = m.optString("createdBy", ""),
+            waitroom = m.optBoolean("waitroom", false),
+            meetAtEpochMs = m.optLong("meetAt", 0L),
+            durationMin = m.optInt("durationMin", m.optInt("meetDurationMin", 60)),
+            locked = m.optBoolean("locked", m.optBoolean("meetLocked", false)),
+            cancelled = m.optBoolean("cancelled", m.optLong("meetCancelledAt", 0L) > 0L),
+            ended = m.optBoolean("ended", false),
+            callActive = m.optBoolean("callActive", false),
+            callCount = m.optInt("callCount", 0),
+            isHost = root.optBoolean("isHost", m.optBoolean("isHost", false)),
+            participants = parseParticipantArray(root.optJSONArray("participants"))
+        )
 
     /**
      * `POST /api/login` with optional 2FA code (`totpCode` or single-use `backupCode`).

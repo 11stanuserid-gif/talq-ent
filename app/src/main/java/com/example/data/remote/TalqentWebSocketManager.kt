@@ -19,20 +19,54 @@ sealed interface TalqentSocketEvent {
     data class CallIncoming(
         val callId: String,
         val chatId: String,
+        val from: String,
         val fromName: String,
         val mediaType: String
     ) : TalqentSocketEvent
     data class CallSignal(
         val callId: String,
-        val signalType: String,
+        val chatId: String,
+        val kind: String,
+        val from: String,
         val payloadJson: String
     ) : TalqentSocketEvent
-    data class CallEnded(val callId: String, val reason: String) : TalqentSocketEvent
+    data class CallEnded(
+        val callId: String,
+        val chatId: String,
+        val kind: String,
+        val from: String
+    ) : TalqentSocketEvent
+    data class GroupCallEvent(
+        val chatId: String,
+        val kind: String,
+        val from: String
+    ) : TalqentSocketEvent
+    data class HostControlEvent(
+        val chatId: String,
+        val kind: String,
+        val from: String
+    ) : TalqentSocketEvent
+    data class WaitlistRequest(
+        val chatId: String,
+        val from: String,
+        val fromName: String
+    ) : TalqentSocketEvent
+    data class WaitlistAdmitted(val chatId: String) : TalqentSocketEvent
+    data class JoinRequestEvent(
+        val chatId: String,
+        val from: String,
+        val fromName: String
+    ) : TalqentSocketEvent
+    data class RecordingStateChanged(
+        val chatId: String,
+        val kind: String,
+        val recordingId: String
+    ) : TalqentSocketEvent
     data class MeetingUpdated(
-        val id: String,
+        val chatId: String,
+        val kind: String,
         val title: String,
-        val code: String,
-        val status: String
+        val code: String
     ) : TalqentSocketEvent
     data class StateChanged(val connected: Boolean, val scope: String) : TalqentSocketEvent
 }
@@ -95,14 +129,20 @@ class TalqentWebSocketManager(
         ws.send(JSONObject().put("type", "read").put("seq", seq).toString())
     }
 
-    fun sendCallSignal(callId: String, signalType: String, data: JSONObject = JSONObject()): Boolean {
+    fun sendCallSignal(
+        chatId: String,
+        callId: String,
+        kind: String,
+        data: JSONObject = JSONObject()
+    ): Boolean {
         val ws = userSocket ?: chatSocket ?: return false
         val payload = JSONObject()
-            .put("type", "call_signal")
-            .put("callId", callId)
-            .put("signal", JSONObject(data.toString()).put("type", signalType))
-            .toString()
-        return ws.send(payload)
+            .put("type", "call")
+            .put("kind", kind)
+            .put("chatId", chatId)
+            .put("data", data)
+        if (callId.isNotBlank()) payload.put("callId", callId)
+        return ws.send(payload.toString())
     }
 
     fun disconnectChat() {
@@ -187,47 +227,85 @@ class TalqentWebSocketManager(
                     onEvent(TalqentSocketEvent.Notification(chatId, title, text))
                 }
             }
-            "call", "call_incoming", "incoming_call" -> {
-                val callObj = json.optJSONObject("call") ?: json
-                val callId = callObj.optString("callId", callObj.optString("id", ""))
-                val chatId = callObj.optString("chatId", defaultChatId)
-                val fromName = callObj.optString("fromName", callObj.optString("peerName", "Contact"))
-                val media = callObj.optString("mediaType", callObj.optString("type", "voice")).lowercase()
-                if (callId.isNotBlank()) {
-                    onEvent(
-                        TalqentSocketEvent.CallIncoming(
-                            callId = callId,
-                            chatId = chatId,
-                            fromName = fromName,
-                            mediaType = if (media.contains("vid")) "video" else "voice"
-                        )
-                    )
+            "call" -> {
+                val kind = json.optString("kind", "").lowercase()
+                val chatId = json.optString("chatId", defaultChatId)
+                val callId = json.optString("callId", json.optString("id", ""))
+                val from = json.optString("from", "")
+                val fromName = json.optString("fromName", from.ifBlank { "Contact" })
+                val data = json.optJSONObject("data") ?: JSONObject()
+                when (kind) {
+                    "invite", "incoming" -> {
+                        val isVideo = data.optBoolean("video", json.optBoolean("video", false))
+                        if (callId.isNotBlank() || chatId.isNotBlank()) {
+                            onEvent(
+                                TalqentSocketEvent.CallIncoming(
+                                    callId = callId,
+                                    chatId = chatId,
+                                    from = from,
+                                    fromName = fromName,
+                                    mediaType = if (isVideo) "video" else "voice"
+                                )
+                            )
+                        }
+                    }
+                    "decline", "busy", "end" -> {
+                        onEvent(TalqentSocketEvent.CallEnded(callId, chatId, kind, from))
+                    }
+                    "gjoin", "gleave", "gend" -> {
+                        if (chatId.isNotBlank()) {
+                            onEvent(TalqentSocketEvent.GroupCallEvent(chatId, kind, from))
+                        }
+                    }
+                    "mute-request", "unmute-request", "kicked", "banned" -> {
+                        if (chatId.isNotBlank()) {
+                            onEvent(TalqentSocketEvent.HostControlEvent(chatId, kind, from))
+                        }
+                    }
+                    else -> {
+                        if (kind.isNotBlank()) {
+                            onEvent(TalqentSocketEvent.CallSignal(callId, chatId, kind, from, data.toString()))
+                        }
+                    }
                 }
             }
-            "call_signal", "call_offer", "call_answer", "ice_candidate", "signal" -> {
-                val callId = json.optString("callId", json.optString("id", ""))
-                val sigObj = json.optJSONObject("signal") ?: json
-                val sigType = sigObj.optString("type", type).lowercase()
-                if (callId.isNotBlank()) {
-                    onEvent(TalqentSocketEvent.CallSignal(callId, sigType, sigObj.toString()))
+            "waitreq" -> {
+                val chatId = json.optString("chatId", defaultChatId)
+                val from = json.optString("from", "")
+                val fromName = json.optString("fromName", from.ifBlank { "Guest" })
+                if (chatId.isNotBlank()) {
+                    onEvent(TalqentSocketEvent.WaitlistRequest(chatId, from, fromName))
                 }
             }
-            "call_end", "call_ended", "call_hangup" -> {
-                val callId = json.optString("callId", json.optString("id", ""))
-                val reason = json.optString("reason", "ended")
-                if (callId.isNotBlank()) {
-                    onEvent(TalqentSocketEvent.CallEnded(callId, reason))
+            "admitted" -> {
+                val chatId = json.optString("chatId", defaultChatId)
+                if (chatId.isNotBlank()) {
+                    onEvent(TalqentSocketEvent.WaitlistAdmitted(chatId))
+                }
+            }
+            "joinreq" -> {
+                val chatId = json.optString("chatId", defaultChatId)
+                val from = json.optString("from", "")
+                val fromName = json.optString("fromName", from.ifBlank { "Member" })
+                if (chatId.isNotBlank()) {
+                    onEvent(TalqentSocketEvent.JoinRequestEvent(chatId, from, fromName))
+                }
+            }
+            "recording" -> {
+                val chatId = json.optString("chatId", defaultChatId)
+                val kind = json.optString("kind", "started").lowercase()
+                val recordingId = json.optString("recordingId", "")
+                if (chatId.isNotBlank()) {
+                    onEvent(TalqentSocketEvent.RecordingStateChanged(chatId, kind, recordingId))
                 }
             }
             "meeting", "meeting_created", "meeting_updated" -> {
                 val mtg = json.optJSONObject("meeting") ?: json
-                val id = mtg.optString("id", "")
+                val chatId = json.optString("chatId", mtg.optString("id", ""))
+                val kind = json.optString("kind", "updated").lowercase()
                 val title = mtg.optString("title", "Meeting")
                 val code = mtg.optString("code", "")
-                val status = mtg.optString("status", "upcoming")
-                if (id.isNotBlank() || code.isNotBlank()) {
-                    onEvent(TalqentSocketEvent.MeetingUpdated(id, title, code, status))
-                }
+                onEvent(TalqentSocketEvent.MeetingUpdated(chatId, kind, title, code))
             }
         }
     }

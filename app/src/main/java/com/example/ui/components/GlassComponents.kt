@@ -127,25 +127,28 @@ fun GlassCanvas(
             Modifier
                 .background(brush = baseGradient)
                 .drawWithCache {
+                    if (size.width <= 1f || size.height <= 1f || !size.width.isFinite() || !size.height.isFinite()) {
+                        return@drawWithCache onDrawBehind {}
+                    }
                     val orbWhite = if (g.isDark) Color(0x24FFFFFF) else Color(0xB8FFFFFF)
                     val orbSilver = if (g.isDark) Color(0x1EA1A1AA) else Color(0x668C8C9E)
                     val orbSmoke = if (g.isDark) Color(0x16FFFFFF) else Color(0x47646474)
                     val orbPearl = if (g.isDark) Color(0x14D4D4DC) else Color(0x9EFFFFFF)
 
                     val c1 = Offset(size.width * 0.90f, size.height * 0.09f)
-                    val r1 = size.width * 0.72f
+                    val r1 = (size.width * 0.72f).coerceAtLeast(1f)
                     val b1 = Brush.radialGradient(listOf(orbSilver, Color.Transparent), center = c1, radius = r1)
 
                     val c2 = Offset(size.width * 0.14f, size.height * 0.34f)
-                    val r2 = size.width * 0.76f
+                    val r2 = (size.width * 0.76f).coerceAtLeast(1f)
                     val b2 = Brush.radialGradient(listOf(orbWhite, Color.Transparent), center = c2, radius = r2)
 
                     val c3 = Offset(size.width * 0.86f, size.height * 0.74f)
-                    val r3 = size.width * 0.80f
+                    val r3 = (size.width * 0.80f).coerceAtLeast(1f)
                     val b3 = Brush.radialGradient(listOf(orbSmoke, Color.Transparent), center = c3, radius = r3)
 
                     val c4 = Offset(size.width * 0.18f, size.height * 0.92f)
-                    val r4 = size.width * 0.68f
+                    val r4 = (size.width * 0.68f).coerceAtLeast(1f)
                     val b4 = Brush.radialGradient(listOf(orbPearl, Color.Transparent), center = c4, radius = r4)
 
                     onDrawBehind {
@@ -261,18 +264,21 @@ fun GlassPanel(
                 val innerR = (r - strokePx).coerceAtLeast(1f)
                 onDrawWithContent {
                     drawContent()
+                    if (size.width <= insetPx * 2f + 1f || size.height <= insetPx * 2f + 1f) return@onDrawWithContent
+                    val clampedR = r.coerceIn(0f, minOf(size.width, size.height) * 0.5f)
+                    val clampedInnerR = innerR.coerceIn(0f, minOf(size.width - insetPx * 2f, size.height - insetPx * 2f) * 0.5f)
                     drawRoundRect(
                         color = outerHairline,
                         topLeft = Offset(0.5f, 0.5f),
-                        size = Size(size.width - 1f, size.height - 1f),
-                        cornerRadius = CornerRadius(r, r),
+                        size = Size((size.width - 1f).coerceAtLeast(0f), (size.height - 1f).coerceAtLeast(0f)),
+                        cornerRadius = CornerRadius(clampedR, clampedR),
                         style = Stroke(width = strokePx)
                     )
                     drawRoundRect(
                         brush = innerRim,
                         topLeft = Offset(insetPx, insetPx),
-                        size = Size(size.width - insetPx * 2f, size.height - insetPx * 2f),
-                        cornerRadius = CornerRadius(innerR, innerR),
+                        size = Size((size.width - insetPx * 2f).coerceAtLeast(0f), (size.height - insetPx * 2f).coerceAtLeast(0f)),
+                        cornerRadius = CornerRadius(clampedInnerR, clampedInnerR),
                         style = Stroke(width = strokePx)
                     )
                 }
@@ -321,26 +327,30 @@ fun SeamlessGlassSheet(
                 val strokePx = 1.dp.toPx()
                 onDrawWithContent {
                     drawContent()
+                    if (size.width <= 2f || size.height <= 2f) return@onDrawWithContent
+                    val safeR = r.coerceIn(0f, minOf(size.width * 0.5f, size.height))
                     // Side edges stopping flush at the bottom (no bottom border)
                     drawLine(
                         color = sideHairline,
-                        start = Offset(strokePx / 2f, r),
+                        start = Offset(strokePx / 2f, safeR),
                         end = Offset(strokePx / 2f, size.height),
                         strokeWidth = strokePx
                     )
                     drawLine(
                         color = sideHairline,
-                        start = Offset(size.width - strokePx / 2f, r),
+                        start = Offset(size.width - strokePx / 2f, safeR),
                         end = Offset(size.width - strokePx / 2f, size.height),
                         strokeWidth = strokePx
                     )
-                    // Subtle top curved glass highlight
-                    drawLine(
-                        color = topBevel,
-                        start = Offset(r, strokePx / 2f),
-                        end = Offset(size.width - r, strokePx / 2f),
-                        strokeWidth = strokePx
-                    )
+                    if (size.width > safeR * 2f + 1f) {
+                        // Subtle top curved glass highlight
+                        drawLine(
+                            color = topBevel,
+                            start = Offset(safeR, strokePx / 2f),
+                            end = Offset(size.width - safeR, strokePx / 2f),
+                            strokeWidth = strokePx
+                        )
+                    }
                 }
             }
     ) {
@@ -764,21 +774,24 @@ fun FloatingGlassDock(
                 .liquidSurfaceWave()
                 .drawWithContent {
                     drawContent()
-                    val r = size.height / 2f
+                    val inset = 1.2.dp.toPx()
+                    if (size.width <= inset * 2f + 1f || size.height <= inset * 2f + 1f) return@drawWithContent
+                    val r = (size.height / 2f).coerceAtLeast(0f)
+                    val innerR = (r - 1.dp.toPx()).coerceAtLeast(0f)
                     // Glossy outer glass edge
                     drawRoundRect(
                         color = dockOuterHairline,
                         topLeft = Offset(0.5f, 0.5f),
-                        size = Size(size.width - 1f, size.height - 1f),
+                        size = Size((size.width - 1f).coerceAtLeast(0f), (size.height - 1f).coerceAtLeast(0f)),
                         cornerRadius = CornerRadius(r, r),
                         style = Stroke(width = 1.dp.toPx())
                     )
                     // Bright inner curved glass reflection rim
                     drawRoundRect(
                         brush = dockInnerRim,
-                        topLeft = Offset(1.2.dp.toPx(), 1.2.dp.toPx()),
-                        size = Size(size.width - 2.4.dp.toPx(), size.height - 2.4.dp.toPx()),
-                        cornerRadius = CornerRadius(r - 1.dp.toPx(), r - 1.dp.toPx()),
+                        topLeft = Offset(inset, inset),
+                        size = Size((size.width - inset * 2f).coerceAtLeast(0f), (size.height - inset * 2f).coerceAtLeast(0f)),
+                        cornerRadius = CornerRadius(innerR, innerR),
                         style = Stroke(width = 1.dp.toPx())
                     )
                 }

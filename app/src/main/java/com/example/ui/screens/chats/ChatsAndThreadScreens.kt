@@ -493,7 +493,7 @@ fun ChatsScreen(
                                         }
                                     } else {
                                         items(
-                                            items = visible,
+                                            items = visible.distinctBy { it.id },
                                             key = { it.id }
                                         ) { conv ->
                                             Column {
@@ -1162,7 +1162,13 @@ fun ChatScreen(
                                 }
                             }
 
-                            items(messages.size, key = { idx -> messages[idx].id.ifBlank { idx.toString() } }) { idx ->
+                            items(
+                                count = messages.size,
+                                key = { idx ->
+                                    val id = messages[idx].id
+                                    if (id.isBlank()) "msg_idx_$idx" else "${id}_$idx"
+                                }
+                            ) { idx ->
                                 val msg = messages[idx]
                                 val isMatched = debouncedSearch.isNotBlank() &&
                                     msg.text.contains(debouncedSearch, ignoreCase = true)
